@@ -12,7 +12,7 @@ export default function MoviesPage({ searchParams }: PageProps<"/movies">) {
   return (
     <section className="space-y-8">
       <h1 className="text-xl font-semibold">Movies</h1>
-      <Suspense fallback={<p className="text-sm text-zinc-500">Loading…</p>}>
+      <Suspense fallback={<p className="text-sm text-zinc-500 dark:text-zinc-400">Loading…</p>}>
         <MoviesPanel searchParams={searchParams} />
       </Suspense>
     </section>
@@ -28,7 +28,7 @@ async function MoviesPanel({ searchParams }: Pick<PageProps<"/movies">, "searchP
       <div className="space-y-3">
         <SearchBox initialQuery={query} placeholder="Search movies to add" />
         {query && (
-          <Suspense key={query} fallback={<p className="text-sm text-zinc-500">Searching…</p>}>
+          <Suspense key={query} fallback={<p className="text-sm text-zinc-500 dark:text-zinc-400">Searching…</p>}>
             <SearchResults query={query} />
           </Suspense>
         )}
@@ -44,7 +44,7 @@ async function SearchResults({ query }: { query: string }) {
   try {
     results = await searchMovies(query);
   } catch (error) {
-    return <p className="text-sm text-red-600">Search failed: {(error as Error).message}</p>;
+    return <p className="text-sm text-red-600 dark:text-red-400">Search failed: {(error as Error).message}</p>;
   }
   return (
     <SearchResultList

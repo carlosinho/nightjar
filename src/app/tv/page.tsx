@@ -20,7 +20,7 @@ export default function TvPage({ searchParams }: PageProps<"/tv">) {
           <SyncStatus />
         </Suspense>
       </div>
-      <Suspense fallback={<p className="text-sm text-zinc-500">Loading…</p>}>
+      <Suspense fallback={<p className="text-sm text-zinc-500 dark:text-zinc-400">Loading…</p>}>
         <TvPanel searchParams={searchParams} />
       </Suspense>
     </section>
@@ -31,7 +31,7 @@ async function SyncStatus() {
   await connection();
   const last = getLastSyncAt(getDb());
   return (
-    <form action={syncNow} className="flex items-center gap-2 text-xs text-zinc-500">
+    <form action={syncNow} className="flex items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400">
       <span>
         {last
           ? `New episodes checked ${new Date(last).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}`
@@ -51,7 +51,7 @@ async function TvPanel({ searchParams }: Pick<PageProps<"/tv">, "searchParams">)
       <div className="space-y-3">
         <SearchBox initialQuery={query} placeholder="Search TV shows to add" />
         {query && (
-          <Suspense key={query} fallback={<p className="text-sm text-zinc-500">Searching…</p>}>
+          <Suspense key={query} fallback={<p className="text-sm text-zinc-500 dark:text-zinc-400">Searching…</p>}>
             <SearchResults query={query} />
           </Suspense>
         )}
@@ -67,7 +67,7 @@ async function SearchResults({ query }: { query: string }) {
   try {
     results = await searchTv(query);
   } catch (error) {
-    return <p className="text-sm text-red-600">Search failed: {(error as Error).message}</p>;
+    return <p className="text-sm text-red-600 dark:text-red-400">Search failed: {(error as Error).message}</p>;
   }
   return (
     <SearchResultList

@@ -12,10 +12,10 @@ import { markEpisode, markSeason, markShow, markUpTo, removeShow } from "../acti
 export default function ShowPage({ params, searchParams }: PageProps<"/tv/[showId]">) {
   return (
     <section className="space-y-6">
-      <Link href="/tv" className="text-sm text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100">
+      <Link href="/tv" className="text-sm text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100">
         ← TV shows
       </Link>
-      <Suspense fallback={<p className="text-sm text-zinc-500">Loading…</p>}>
+      <Suspense fallback={<p className="text-sm text-zinc-500 dark:text-zinc-400">Loading…</p>}>
         <Show params={params} searchParams={searchParams} />
       </Suspense>
     </section>
@@ -44,9 +44,9 @@ async function Show({ params, searchParams }: Pick<PageProps<"/tv/[showId]">, "p
         </div>
         <div className="space-y-3">
           <h1 className="text-xl font-semibold">
-            {show.name} {show.firstAirYear && <span className="font-normal text-zinc-500">({show.firstAirYear})</span>}
+            {show.name} {show.firstAirYear && <span className="font-normal text-zinc-500 dark:text-zinc-400">({show.firstAirYear})</span>}
           </h1>
-          <p className="text-sm text-zinc-500">
+          <p className="text-sm text-zinc-500 dark:text-zinc-400">
             {show.watchedCount} / {show.releasedCount} released episodes watched
             {show.next && ` · next ${episodeCode(show.next)}`}
           </p>
@@ -64,7 +64,7 @@ async function Show({ params, searchParams }: Pick<PageProps<"/tv/[showId]">, "p
       </header>
 
       {show.seasons.length === 0 ? (
-        <p className="text-sm text-zinc-500">No episodes released yet.</p>
+        <p className="text-sm text-zinc-500 dark:text-zinc-400">No episodes released yet.</p>
       ) : (
         <div className="space-y-2">
           {show.seasons.map((season) => (
@@ -98,7 +98,7 @@ function Season({
   const heading = (
     <>
       <span>Season {season}</span>
-      <span className="font-normal text-zinc-500">
+      <span className="font-normal text-zinc-500 dark:text-zinc-400">
         {watched} / {episodes.length}
       </span>
     </>
@@ -154,7 +154,7 @@ function Episode({ season, episode }: { season: number; episode: ShowEpisode }) 
           {episode.watched && "✓"}
         </button>
       </form>
-      <span className="w-8 shrink-0 tabular-nums text-zinc-500">E{episode.number}</span>
+      <span className="w-8 shrink-0 tabular-nums text-zinc-500 dark:text-zinc-400">E{episode.number}</span>
       <span
         // Titles of unwatched episodes can spoil; blur them until hovered.
         className={`flex-1 truncate ${episode.watched ? "" : "blur-sm transition hover:blur-none"}`}
@@ -162,7 +162,7 @@ function Episode({ season, episode }: { season: number; episode: ShowEpisode }) 
       >
         {episode.name ?? `Episode ${episode.number}`}
       </span>
-      <span className="shrink-0 tabular-nums text-xs text-zinc-500">{episode.airDate}</span>
+      <span className="shrink-0 tabular-nums text-xs text-zinc-500 dark:text-zinc-400">{episode.airDate}</span>
       {/* Fixed width keeps dates aligned whether or not the button is shown. */}
       <div className="flex w-20 shrink-0 justify-end">
         {!episode.watched && (

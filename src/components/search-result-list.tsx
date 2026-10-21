@@ -14,7 +14,7 @@ export function SearchResultList({
   addAction: (result: SearchResult) => () => Promise<void>;
   empty: string;
 }) {
-  if (!results.length) return <p className="text-sm text-zinc-500">{empty}</p>;
+  if (!results.length) return <p className="text-sm text-zinc-500 dark:text-zinc-400">{empty}</p>;
 
   return (
     <ul className="divide-y divide-zinc-200 rounded-md border border-zinc-200 dark:divide-zinc-800 dark:border-zinc-800">
@@ -24,10 +24,10 @@ export function SearchResultList({
             <Poster path={result.posterPath} alt="" size="small" />
           </div>
           <span className="flex-1 text-sm">
-            {result.title} {result.year && <span className="text-zinc-500">({result.year})</span>}
+            {result.title} {result.year && <span className="text-zinc-500 dark:text-zinc-400">({result.year})</span>}
           </span>
           {added.has(result.tmdbId) ? (
-            <span className="px-2.5 text-xs text-zinc-500">Added</span>
+            <span className="px-2.5 text-xs text-zinc-500 dark:text-zinc-400">Added</span>
           ) : (
             <form action={addAction(result)}>
               <SubmitButton variant="primary">Add</SubmitButton>

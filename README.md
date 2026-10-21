@@ -20,6 +20,7 @@ Explicitly out of scope: calendars, "new since you last looked" views, where-to-
 - Everything still to watch in one place: TV shows on top, then movies, each in the same order as on its panel. Watched items stay on the panels.
 - Cards keep their quick actions (**Watched S2E04** for shows, **Mark watched** for movies). Searching and removing happen on the panels, which the section headings link to.
 - The **Nightjar** name and logo in the header link here.
+- The sun/moon button in the header switches between light and dark. Until you pick one, the theme follows your OS setting; the choice is remembered in this browser.
 
 ### Movies (`/movies`)
 
@@ -157,7 +158,7 @@ Arguments and behaviour are documented in [ARCHITECTURE.md](ARCHITECTURE.md#rout
 src/
   instrumentation.ts        starts the daily-check scheduler when the server boots
   app/
-    layout.tsx              header with logo + name (links to /), TV shows / Movies tabs, TMDB attribution footer
+    layout.tsx              header with logo + name (links to /), TV shows / Movies tabs, theme toggle, TMDB attribution footer
     page.tsx                dashboard: to-watch shows and movies
     icon.png                logo, also used as the favicon
     error.tsx               error boundary ("Something went wrong" + Try again)
@@ -167,7 +168,7 @@ src/
     tv/page.tsx             TV search + watchlist + "Check now"
     tv/[showId]/page.tsx    show page with the episode checklist
     tv/actions.ts           TV Server Actions
-  components/               nav tabs, poster, show and movie grids, debounced search box, search results, submit button
+  components/               nav tabs, theme toggle, poster, show and movie grids, debounced search box, search results, submit button
   lib/
     db.ts, schema.ts        SQLite connection and append-only migrations
     tmdb.ts                 TMDB client

@@ -12,7 +12,7 @@ export default function Home() {
   return (
     <section className="space-y-8">
       <h1 className="text-xl font-semibold">To watch</h1>
-      <Suspense fallback={<p className="text-sm text-zinc-500">Loading…</p>}>
+      <Suspense fallback={<p className="text-sm text-zinc-500 dark:text-zinc-400">Loading…</p>}>
         <ToWatch />
       </Suspense>
     </section>
