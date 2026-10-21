@@ -1,0 +1,77 @@
+// Each entry is applied once, in order; the database's `user_version` records
+// how many have run. Append new migrations, never edit an applied one.
+export const migrations: string[] = [
+  `
+  CREATE TABLE users (
+    id         INTEGER PRIMARY KEY,
+    name       TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+
+  CREATE TABLE shows (
+    id                   INTEGER PRIMARY KEY,
+    tmdb_id              INTEGER NOT NULL UNIQUE,
+    name                 TEXT NOT NULL,
+    first_air_year       INTEGER,
+    poster_path          TEXT,
+    tmdb_status          TEXT,     -- "Returning Series", "Ended", "Canceled", ...
+    last_episode_tmdb_id INTEGER,  -- TMDB's last aired episode as of the last save; informational, not read
+    synced_at            TEXT
+  );
+
+  -- Holds every episode TMDB knows about, including future ones; the UI only
+  -- shows episodes whose air_date has passed. Specials (season 0) are not stored.
+  CREATE TABLE episodes (
+    id       INTEGER PRIMARY KEY,
+    tmdb_id  INTEGER NOT NULL UNIQUE,
+    show_id  INTEGER NOT NULL REFERENCES shows(id) ON DELETE CASCADE,
+    season   INTEGER NOT NULL,
+    number   INTEGER NOT NULL,
+    name     TEXT,
+    air_date TEXT  -- YYYY-MM-DD; NULL means unknown and is treated as unreleased
+  );
+  CREATE INDEX episodes_by_show ON episodes(show_id, season, number);
+
+  CREATE TABLE movies (
+    id           INTEGER PRIMARY KEY,
+    tmdb_id      INTEGER NOT NULL UNIQUE,
+    title        TEXT NOT NULL,
+    release_year INTEGER,
+    poster_path  TEXT
+  );
+
+  CREATE TABLE watchlist_shows (
+    user_id  INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    show_id  INTEGER NOT NULL REFERENCES shows(id) ON DELETE CASCADE,
+    added_at TEXT NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (user_id, show_id)
+  );
+
+  CREATE TABLE watchlist_movies (
+    user_id  INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    movie_id INTEGER NOT NULL REFERENCES movies(id) ON DELETE CASCADE,
+    added_at TEXT NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (user_id, movie_id)
+  );
+
+  -- An item counts as watched when it has at least one event. Keeping events
+  -- (rather than a flag) leaves room for rewatches later.
+  CREATE TABLE watch_events (
+    id         INTEGER PRIMARY KEY,
+    user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    episode_id INTEGER REFERENCES episodes(id) ON DELETE CASCADE,
+    movie_id   INTEGER REFERENCES movies(id) ON DELETE CASCADE,
+    watched_at TEXT NOT NULL DEFAULT (datetime('now')),
+    CHECK ((episode_id IS NULL) <> (movie_id IS NULL))
+  );
+  CREATE INDEX watch_events_by_episode ON watch_events(user_id, episode_id);
+  CREATE INDEX watch_events_by_movie ON watch_events(user_id, movie_id);
+
+  CREATE TABLE app_state (
+    key   TEXT PRIMARY KEY,
+    value TEXT
+  );
+
+  INSERT INTO users (id, name) VALUES (1, 'me');
+  `,
+];

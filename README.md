@@ -1,36 +1,197 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Nightjar
 
-## Getting Started
+Nightjar is a small, self-hosted watchlist for TV shows and movies. You search for a title, add it, and tick things off as you watch them. For TV shows it tracks every episode and checks once a day whether new ones have aired. It runs locally as a single Next.js process with a SQLite file, and gets all of its metadata and posters from [TMDB](https://www.themoviedb.org/).
 
-First, run the development server:
+## Why it exists
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+Existing trackers bundle social feeds, ratings, recommendations, calendars and streaming links around the one thing that matters here: *what have I watched, and what's next?* Nightjar is a proof of concept that does only that:
+
+- Two separate panels, **TV shows** and **Movies**, because the two behave differently.
+- Two states, **To watch** and **Watched**.
+- Only **released** content. Unreleased movies, shows that haven't premiered and future episodes are never shown.
+- New-episode detection limited to shows on your watchlist, with as few TMDB calls as possible.
+
+Explicitly out of scope: calendars, "new since you last looked" views, where-to-stream information, ratings, reviews, recommendations and social features.
+
+## Features
+
+### Movies (`/movies`)
+
+- Search TMDB by title. Results show `Title (Year)`, so *Street Fighter (1994)* and *Street Fighter (2026)* are easy to tell apart.
+- Results include released movies only, at most 10. Titles already on your list show **Added** instead of an **Add** button.
+- Adding a movie takes no extra TMDB call; it's saved from the search result.
+- The watchlist is a poster grid split into **To watch** (most recently added first) and **Watched** (most recently watched first).
+- Each movie has **Mark watched** / **Mark unwatched** and **Remove**. Removing keeps the watch history, so re-adding a movie brings it back as Watched.
+
+### TV shows (`/tv`)
+
+- Search works the same way, showing `Name (First-air year)` for released shows only.
+- Adding a show downloads all of its regular-season episodes. Specials (season 0) are ignored.
+- The watchlist is a poster grid split into **To watch** and **Watched**. Neither status is set by hand:
+  - A show is **Watched** when every released episode is marked watched.
+  - It moves back to **To watch** automatically when a new episode airs.
+- Each card shows a progress bar, `12 / 19 episodes · next S2E04`, and a one-click **Watched S2E04** button.
+- Both lists put the most recently *active* show first. Activity means you watched an episode, added the show, or a new episode aired.
+- Above the list, a line says when new episodes were last checked, with a **Check now** button.
+
+### Show page (`/tv/[showId]`)
+
+- Header with the poster, progress, **Mark all watched / unwatched**, and **Remove from watchlist** (which keeps history and returns you to `/tv`).
+- One season is expanded at a time:
+  - By default it's the season with your next unwatched episode, or the latest season if you're caught up.
+  - Other seasons are one-line links that open them (`?season=N`).
+- The open season lists its released episodes with:
+  - a checkbox to toggle each episode
+  - the air date
+  - **Up to here**, which marks every released episode up to and including that one, across earlier seasons too (shown on hover or keyboard focus)
+  - **Mark season watched / unwatched**
+- Titles of unwatched episodes are blurred until hovered, to avoid spoilers.
+
+### Daily new-episode check
+
+While the server is running, it checks once an hour whether 24 hours have passed since the last successful check. It also checks at startup, so it catches up after the app has been closed.
+
+A check makes about one TMDB call per running show on your watchlist. Ended and canceled shows are rechecked only every 30 days, in case they're revived, and movies are never rechecked. Results go to the server log:
+
+```
+[sync] checked 12 shows, 3 new episodes
+[sync] show 1399 failed: TMDB 404 for /tv/1399
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+## Tech stack
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+| Part | Choice |
+| --- | --- |
+| App framework | Next.js 16.4 (App Router, Server Components, Server Actions, Cache Components enabled) |
+| UI | React 19, Tailwind CSS 4 |
+| Database | SQLite through `better-sqlite3` v12, with raw SQL and no ORM |
+| Data source | TMDB API v3, using a v4 read-access token |
+| Tests | Vitest 4 |
+| Language | TypeScript |
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+## Requirements
 
-## Learn More
+- Node.js 22. It's developed and tested on 22.11.0; see [Troubleshooting](#troubleshooting) for the version pins this forces.
+- npm.
+- A free TMDB account and its **API Read Access Token**, from [themoviedb.org → Settings → API](https://www.themoviedb.org/settings/api). Use the long "API Read Access Token", not the short "API Key".
 
-To learn more about Next.js, take a look at the following resources:
+## Setup
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+```sh
+cp .env.example .env.local   # then paste your token into TMDB_TOKEN
+npm install
+npm run spike                # optional: checks your token and the TMDB behaviour the app relies on (about 6 calls)
+```
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+## Configuration
 
-## Deploy on Vercel
+Next.js loads variables from `.env.local` automatically. Variables already set in the shell take precedence over the file.
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+| Variable | Required | Default | Purpose |
+| --- | --- | --- | --- |
+| `TMDB_TOKEN` | Yes, for search, adding shows and syncing | none | TMDB v4 API Read Access Token, sent as a `Bearer` header. It's read only on the server. |
+| `TMDB_LANGUAGE` | No | `en-US` | Language for titles and episode names in every TMDB request. Changing it only affects data fetched afterwards (see [ARCHITECTURE.md](ARCHITECTURE.md#failure-handling-and-edge-cases)). |
+| `NIGHTJAR_DB` | No | `<cwd>/data/nightjar.db` | Path to the SQLite file. The folder is created if missing. Relative paths resolve against the directory the server was started from. |
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+Without `TMDB_TOKEN`, everything already in the database still works. Search shows *"TMDB_TOKEN is not set. Add it to .env.local."*, and a token TMDB rejects shows *"TMDB rejected the API token. Check TMDB_TOKEN in .env.local."*
+
+## Running
+
+Development, with hot reload:
+
+```sh
+npm run dev                      # http://127.0.0.1:3000
+```
+
+Production build, which is faster for everyday use:
+
+```sh
+npm run build
+npm start                        # http://127.0.0.1:3000
+```
+
+> **Network exposure:** `npm run dev` and `npm start` listen on `127.0.0.1` only, so the app is reachable only from this machine. That matters because Nightjar has no login: anyone who can reach the port can read and change your watchlist. To use it from another device on your network, run `npm start -- -H 0.0.0.0` (the later `-H` wins), knowing that this opens it to everyone on that network. Running `npx next dev` or `npx next start` directly bypasses the scripts and uses Next's default of `0.0.0.0`.
+
+The daily check runs in both modes as long as the process stays up.
+
+### Deployment
+
+Nightjar is built to run on your own machine as one long-lived Node process. It isn't suitable for serverless hosting, for two reasons: the SQLite file needs a persistent disk, and the hourly scheduler needs a process that stays running. Only one server instance should use a given database file. To run it permanently, keep `npm start` running under whatever process supervisor you use. If the machine sleeps or the process stops, the startup check catches up.
+
+## Data and backups
+
+- Everything is in the SQLite file, `data/nightjar.db` by default, along with its `-wal` and `-shm` files (WAL mode). The `data/` folder is gitignored.
+- **Back up** while the app is running with `sqlite3 data/nightjar.db ".backup nightjar-backup.db"`, or stop the server and copy all three files.
+- **Start over** by stopping the server and deleting `data/nightjar.db*`. The schema is recreated on the next start.
+- Movie and show details are cached copies of TMDB data. Your own data is the watchlist rows and the watch history.
+
+## Routes and server actions
+
+There is no REST or JSON API and there are no route handlers. Pages are server-rendered, and every change goes through a Next.js Server Action that re-renders the current page afterwards.
+
+| Route | Purpose | Query parameters |
+| --- | --- | --- |
+| `/` | Redirects to `/tv` | none |
+| `/tv` | TV watchlist and TV search | `q`: search text |
+| `/tv/[showId]` | One show's episodes. `showId` is Nightjar's internal show id, not the TMDB id. Unknown or removed shows render the not-found page. | `season`: which season to expand |
+| `/movies` | Movie watchlist and movie search | `q`: search text |
+
+| Server Action | File | TMDB calls |
+| --- | --- | --- |
+| `addMovie`, `removeMovie`, `markMovieWatched` | `src/app/movies/actions.ts` | 0 |
+| `addShow` | `src/app/tv/actions.ts` | 1 for shows with up to 20 seasons, plus 1 per further 20 |
+| `removeShow`, `markEpisode`, `markUpTo`, `markSeason`, `markShow` | `src/app/tv/actions.ts` | 0 |
+| `syncNow` (the **Check now** button) | `src/app/tv/actions.ts` | about 1 per show being checked |
+
+Arguments and behaviour are documented in [ARCHITECTURE.md](ARCHITECTURE.md#routes-and-server-actions).
+
+## Project structure
+
+```
+src/
+  instrumentation.ts        starts the daily-check scheduler when the server boots
+  app/
+    layout.tsx              header with TV shows / Movies tabs, TMDB attribution footer
+    page.tsx                redirects / to /tv
+    error.tsx               error boundary ("Something went wrong" + Try again)
+    not-found.tsx           not-found page
+    movies/page.tsx         movie search + watchlist
+    movies/actions.ts       movie Server Actions
+    tv/page.tsx             TV search + watchlist + "Check now"
+    tv/[showId]/page.tsx    show page with the episode checklist
+    tv/actions.ts           TV Server Actions
+  components/               nav tabs, poster, debounced search box, search results, submit button
+  lib/
+    db.ts, schema.ts        SQLite connection and append-only migrations
+    tmdb.ts                 TMDB client
+    search.ts               cached, filtered search
+    movies.ts, shows.ts     watchlist and watched-state queries
+    tv-import.ts            downloads a show with all its episodes
+    sync.ts, scheduler.ts   daily new-episode check
+    dates.ts, validate.ts   date helpers, Server Action argument checks
+    *.test.ts               Vitest tests
+scripts/tmdb-spike.mjs      one-off check of the TMDB behaviour the app relies on
+```
+
+## Scripts
+
+| Command | What it does |
+| --- | --- |
+| `npm run dev` | Development server on `127.0.0.1:3000` |
+| `npm run build` | Production build |
+| `npm start` | Production server on `127.0.0.1:3000`; needs `npm run build` first |
+| `npm test` | Vitest suite (61 tests; in-memory SQLite and a fake TMDB, so no network needed) |
+| `npm run lint` | ESLint |
+| `npm run spike` | Calls TMDB with your token and prints what it returns for the requests the app depends on |
+
+## Troubleshooting
+
+- **The `better-sqlite3` import crashes the process with a segmentation fault:** `better-sqlite3` v13's bundled binary crashes on Node 22.11, which is why it's pinned to `^12`. Don't upgrade it unless you're also on a newer Node.
+- **Vitest refuses to start, or `npm i vitest@5` fails:** Vitest 5 needs Node ≥ 22.12, so it's pinned to v4, and the config is `vitest.config.mts` because Node 22.11 can't `require()` ES modules.
+- **Warning: "Next.js ignored package-lock.json in /Users/…":** a stray `package-lock.json` in a parent folder (here, your home directory) triggers this. It's harmless.
+- **Typing in the search box does nothing:** this happened once on the very first `next dev` run, when the page never became interactive, and couldn't be reproduced. Restart `npm run dev`.
+- **"Up to here" is missing:** it only appears when you hover over an episode row or focus it with the keyboard, so it can't be reached on touch screens.
+
+## Attribution
+
+This product uses the TMDB API but is not endorsed or certified by TMDB. Data and images are from [TMDB](https://www.themoviedb.org/), credited in the footer of every page.

@@ -1,0 +1,375 @@
+# Nightjar architecture
+
+This document covers how Nightjar works inside, and why. For what it does and how to run it, see [README.md](README.md).
+
+## Design principles
+
+- **The local database is the source of truth for everything on screen.** TMDB is contacted at only three moments: searching, adding a TV show, and the daily sync. Watchlists, progress and show pages are rendered entirely from SQLite, so the app keeps working when TMDB is unreachable.
+- **Store everything, show only what's released.** Future episodes and episodes without a date are stored, but every query filters on the local date. When an episode's air date arrives it appears without any sync or extra API call.
+- **Spend TMDB calls deliberately.** Each operation has a fixed call budget (see [TMDB integration](#tmdb-integration)), and the code is shaped around it: speculative season batching, saving movies straight from search results, a search cache, and syncing only running shows.
+- **Derive state, don't store it.** "Watched" for a show, its progress and its next episode are all computed from `episodes` and `watch_events` at read time. The only stored watch state is the event log.
+- **Server-rendered, with minimal client code.** Pages are async Server Components that query SQLite synchronously, and every mutation is a Server Action followed by `refresh()`. Only four components run in the browser: `Nav`, `SearchBox`, `SubmitButton` and the `error.tsx` boundary. There's no client-side data store.
+- **Plain SQL, no ORM.** Queries live next to the domain logic in `src/lib/*.ts`, with bound parameters throughout.
+- **Single user now, multi-user-shaped data.** Every user-owned row carries `user_id`, even though the app always uses `DEFAULT_USER_ID = 1`.
+
+## Module map
+
+Dependencies point downwards. `src/lib` has no knowledge of Next.js apart from what `scheduler.ts` and `instrumentation.ts` use to start up.
+
+| Layer | Modules | Responsibility |
+| --- | --- | --- |
+| Routes | `app/tv/page.tsx`, `app/tv/[showId]/page.tsx`, `app/movies/page.tsx` | Read the URL, call `lib` queries inside `<Suspense>`, render |
+| Mutations | `app/tv/actions.ts`, `app/movies/actions.ts` | Validate arguments (`lib/validate.ts`), call `lib`, then `refresh()` or `redirect()` |
+| Domain and SQL | `lib/movies.ts`, `lib/shows.ts` | Watchlist membership, watch events, progress queries |
+| TMDB-backed workflows | `lib/search.ts`, `lib/tv-import.ts`, `lib/sync.ts` | Search with caching; import a show; refresh shows |
+| Infrastructure | `lib/tmdb.ts`, `lib/db.ts`, `lib/schema.ts`, `lib/dates.ts`, `lib/scheduler.ts`, `instrumentation.ts` | HTTP client, connection and migrations, date rules, timers |
+
+The TMDB-backed modules take an optional `client: TmdbClient`, and the date-sensitive functions take `today` or `now`. Tests use these parameters to inject fakes; production code relies on the defaults.
+
+## Key invariants
+
+1. **"Released" means a date that exists and is on or before the local date.** `isReleased(date, today)` and the SQL condition `air_date <= :today` both treat `NULL` or empty dates as unreleased, because `NULL <= x` is never true. This one rule governs search results, the episode lists, the released/watched counts, the next episode and every bulk mark. `today` always comes from `localToday()`, the server machine's local calendar date as `YYYY-MM-DD`. Dates are compared as strings.
+2. **Specials are never stored.** `importShow` doesn't request season 0, and `saveShow` drops any episode with `season <= 0`, so episode numbering and counts only ever cover regular seasons.
+3. **Episodes are identified by TMDB's episode id** (`episodes.tmdb_id UNIQUE`), not by season and number. Saving again updates the season, number, name, date and even `show_id` in place, so watch history survives when TMDB renumbers or moves episodes.
+4. **Sync never deletes episodes.** Episodes that TMDB stops listing stay in the database, along with their watch history. Watch history is worth more than strict accuracy (see [edge cases](#failure-handling-and-edge-cases)).
+5. **An item is watched when it has at least one `watch_events` row.** All write paths insert with `WHERE NOT EXISTS`, so there's at most one event per user and item. This is enforced by the application, not by a unique index; see [the watch_events table](#watch_events).
+6. **Removing from the watchlist never deletes watch history** (`removeShowFromWatchlist`, `removeMovieFromWatchlist` only delete the `watchlist_*` row). Re-adding restores progress.
+7. **Show status is never stored.** `isShowWatched` is `releasedCount > 0 && watchedCount === releasedCount`. A show with no released episodes is always *To watch*.
+8. **Bulk marking only affects released episodes.** `setEpisodesWatched` always includes `air_date <= :today`, so "Mark all watched" can't pre-mark episodes that haven't aired.
+9. **Migrations are append-only.** `schema.ts` exports an array, `PRAGMA user_version` records how many have been applied, and each one runs in a transaction. Never edit an applied entry.
+10. **Every database read during rendering happens after `await connection()` inside a `<Suspense>` boundary.** With Cache Components on, a synchronous `better-sqlite3` query (or a `Date.now()` call) outside a request would otherwise run at build time and be frozen into the prerendered HTML. Nothing uses `"use cache"`.
+11. **Every Server Action validates its arguments** with `lib/validate.ts` before touching the database (see [Security](#security-considerations)).
+
+## Data model
+
+The tables split into a shared **catalog** (`shows`, `episodes`, `movies`), which is a cache of TMDB data, and **per-user state** (`watchlist_shows`, `watchlist_movies`, `watch_events`). `app_state` holds process-wide bookkeeping. Foreign keys are enforced (`PRAGMA foreign_keys = ON`), and the database runs in WAL mode.
+
+```
+users ─┬─< watchlist_shows >── shows ──< episodes
+       ├─< watchlist_movies >─ movies       │
+       └─< watch_events ────────────────────┘ (episode_id)
+                     └──────── movies          (movie_id)
+app_state (key/value)
+```
+
+### users
+
+`id`, `name`, `created_at`. Migration 1 seeds `(1, 'me')`. Nothing reads `name`. The table exists so that every user-owned row already has a valid `user_id` foreign key if authentication is added. It plays no part in authorization today.
+
+### shows
+
+One row per TMDB show that has ever been added. Columns: `tmdb_id` (unique), `name`, `first_air_year`, `poster_path`, `tmdb_status` (TMDB's `status`, e.g. `Returning Series`, `In Production`, `Ended`, `Canceled`), `last_episode_tmdb_id`, and `synced_at` (UTC, set by every `saveShow`).
+
+- `tmdb_status` and `synced_at` decide whether a show is included in the daily sync.
+- **Exception:** `last_episode_tmdb_id` is written on every import and sync, but **nothing reads it**. It was meant for detecting new episodes, but the sync design changed after the TMDB spike (see [Daily sync](#5-daily-sync)). It's kept as informational data, and the schema comment says so.
+
+### episodes
+
+Regular-season episodes of stored shows: `tmdb_id` (unique), `show_id` (cascade delete), `season`, `number`, `name`, `air_date` (`YYYY-MM-DD` or `NULL`). Indexed on `(show_id, season, number)`. It includes future and undated episodes (invariant 1), which is what lets an episode appear on its air date without a sync.
+
+### movies
+
+`tmdb_id` (unique), `title`, `release_year`, `poster_path`. Only the year is stored, because the year is all the UI needs to tell films apart. The row is written from the search result the user clicked. Movies are never refreshed afterwards, except when added again from a newer search result.
+
+### watchlist_shows / watchlist_movies
+
+Membership: `(user_id, show_id|movie_id)` primary key, plus `added_at` (UTC). `added_at` orders the movie list and feeds the TV "activity" ordering. Keeping membership separate from watch history is what makes invariant 6 possible.
+
+### watch_events
+
+`id`, `user_id`, exactly one of `episode_id` / `movie_id` (enforced by `CHECK ((episode_id IS NULL) <> (movie_id IS NULL))`), and `watched_at` (UTC). Indexed on `(user_id, episode_id)` and `(user_id, movie_id)`.
+
+- It's an event log rather than a boolean column, to leave room for rewatches later. Today the app writes at most one event per item, and "unwatch" deletes all of an item's events.
+- There's deliberately no unique index on `(user_id, episode_id)`, because supporting rewatches would mean dropping one. The `WHERE NOT EXISTS` guards provide that uniqueness today.
+- Bulk inserts use `ORDER BY e.season, e.number`, so ids increase in viewing order.
+- **Ordering signals:**
+  - Movies: "Watched" is ordered by the highest event `id`, which is precise even within a second.
+  - TV: "activity" uses `max(watched_at)`.
+
+### app_state
+
+A key/value table used by the sync:
+
+| Key | Value | Written by |
+| --- | --- | --- |
+| `last_sync_at` | Epoch milliseconds (string) of the last *recorded* sync run | `syncAll` |
+| `sync_lock` | Epoch milliseconds when the running sync took the lock; the row is deleted when it finishes | `syncAll` (via `acquireLock`) |
+
+### Timestamps
+
+Two kinds of time coexist:
+
+- **SQLite `datetime('now')`** columns (`added_at`, `watched_at`, `synced_at`, `created_at`) are UTC `YYYY-MM-DD HH:MM:SS`.
+- **TMDB dates** and `localToday()` are local calendar dates, `YYYY-MM-DD`.
+
+They're only compared with each other in the TV activity ordering. That comparison is approximate by up to the UTC offset, which is acceptable for sorting.
+
+## State transitions
+
+### Movie
+
+```
+(not on list) ──addMovie──▶ To watch ──markMovieWatched(true)──▶ Watched
+                                ▲  ◀──markMovieWatched(false)──     │
+                                └───────────removeMovie─────────────┴──▶ (not on list, events kept)
+(not on list, has events) ──addMovie──▶ Watched
+```
+
+### Episode
+
+`unwatched ⇄ watched`, through `markEpisode(id, bool)`, and in bulk through `markUpTo`, `markSeason` and `markShow`. Bulk unmarking (`markSeason`/`markShow` with `false`) deletes the events for released episodes in scope.
+
+### TV show (derived, never stored)
+
+```
+To watch ── last unwatched released episode marked ──▶ Watched
+   ▲                                                     │
+   └── an episode is unmarked, OR a stored episode's ────┘
+       air_date becomes ≤ today, OR a sync adds a released episode
+```
+
+The middle trigger needs no write at all. If TMDB already listed an episode with a future date, the show moves to *To watch* at local midnight on that date, even if no sync has run.
+
+### Sync
+
+```
+idle ──scheduler tick, due (≥24h since last_sync_at, or never)──▶ acquire lock
+idle ──"Check now"────────────────────────────────────────────────▶ acquire lock
+acquire lock ──held by another run (< 1h old)──▶ skipped ("[sync] skipped: another sync is running")
+acquire lock ──ok──▶ sync each show ──▶ record last_sync_at (unless every show failed) ──▶ release lock
+```
+
+## Main data flows
+
+### 1. Search (`/tv?q=`, `/movies?q=`)
+
+1. `SearchBox` (client) debounces typing for 400 ms, or reacts to Enter. It calls `router.replace('<path>?q=…', { scroll: false })` and skips the navigation if the trimmed text equals the current `?q=`.
+2. The page reads `searchParams` inside `<Suspense>`, and `SearchResults` (keyed by query, so it shows "Searching…") calls `connection()`, then `searchMovies` or `searchTv`.
+3. `cachedSearch`:
+   - normalises the query (trim, collapse whitespace) and returns `[]` for queries under 2 characters
+   - looks up `"<kind>:<lowercased query>"` in an in-memory `Map`, with a TTL of 1 hour and at most 200 entries (oldest evicted first)
+   - on a miss, calls TMDB `/search/movie` or `/search/tv`, page 1 only (TMDB's 20 results), with `include_adult=false`
+4. The cache stores TMDB's results *before* the release filter. On every read it filters to released items using the current `localToday()`, then takes the first 10. A cached search therefore stays correct across midnight.
+5. "Added" badges come from `watchlistMovieTmdbIds` / `watchlistShowTmdbIds` (a local query).
+
+The query lives in the URL rather than in client state, so results are server-rendered and survive reloads and the back button.
+
+### 2. Add a movie (0 TMDB calls)
+
+The Add button's form is bound to `addMovie({ tmdbId, title, releaseYear, posterPath })`, using values from the search result that was rendered. The action validates each field and runs `addMovieToWatchlist`, which in one transaction upserts `movies` by `tmdb_id` (refreshing title, year and poster) and does `INSERT OR IGNORE` into `watchlist_movies`. Then it calls `refresh()`.
+
+### 3. Add a TV show (1–2 TMDB calls)
+
+`addShow(tmdbId)` → `importShow`:
+
+1. One call, `GET /tv/{id}?append_to_response=season/1,…,season/20`. TMDB silently leaves out seasons that don't exist, so any show with up to 20 seasons is fully loaded by this call.
+2. Season numbers from the show's `seasons` list that are greater than 0 and weren't returned (seasons beyond 20, or unusual numbers such as `2024`) are fetched with `getSeasons`, 20 per call.
+3. `saveShow` writes the show and all its episodes in one transaction, then the action inserts into `watchlist_shows` and calls `refresh()`.
+
+`addShow` always re-imports, even if the show is already stored. Re-adding a removed show therefore refreshes all of its seasons. For example, Severance (2 seasons, 19 episodes) needs 1 call, and The Simpsons (38 seasons, 808 episodes) needs 2 and took about 0.5 s to add during manual testing.
+
+### 4. Marking episodes
+
+| Action | `lib` call | Scope (the bulk actions also require `air_date <= today`) |
+| --- | --- | --- |
+| `markEpisode(episodeId, watched)` | `setEpisodeWatched` | the one episode, whether released or not (the UI only shows released ones) |
+| `markUpTo(episodeId)` | `episodePosition` + `setEpisodesWatched({kind:"upTo"})` | same show, `season < S OR (season = S AND number <= N)`; marks only, never unmarks |
+| `markSeason(showId, season, watched)` | `setEpisodesWatched({kind:"season"})` | `season = S` |
+| `markShow(showId, watched)` | `setEpisodesWatched({kind:"show"})` | the whole show |
+
+`scopeFilter` builds the `WHERE` clause from fixed SQL fragments, with all values bound as named parameters.
+
+### 5. Daily sync
+
+```
+next start/dev ─▶ instrumentation.register()
+                    (skipped unless NEXT_RUNTIME=nodejs and NEXT_PHASE≠phase-production-build)
+                  └▶ startScheduler(): setInterval(check, 1h).unref() + check() now
+                       (timer kept on globalThis so dev reloads don't start a second one)
+check ─▶ runSyncIfDue ─▶ isSyncDue? ─▶ syncAll(db)
+syncAll:
+  acquireLock ─▶ showsToSync ─▶ for each (sequentially): syncShow ─▶ count new episodes
+             ─▶ setLastSyncAt (unless all failed) ─▶ delete lock
+```
+
+- **`showsToSync`** picks distinct `tmdb_id`s of shows on *any* user's watchlist whose `tmdb_status` isn't `Ended`/`Canceled`, plus finished shows whose `synced_at` is older than 30 days (or `NULL`).
+- **`syncShow`** costs one call in the normal case:
+  - It reads `latest = max(season)` stored for the show, then calls `GET /tv/{id}?append_to_response=season/{latest},season/{latest+1}`. That single response brings the refreshed status and poster, new episodes in the current season, and a newly started season.
+  - Only if TMDB lists seasons beyond `latest + 1` that weren't returned does it call `getSeasons` for them.
+  - A show with no stored episodes falls back to a full `importShow`.
+- **This replaced the original plan** of comparing `last_episode_to_air` and then fetching seasons, which would have needed two calls whenever something changed. The spike confirmed that missing appended seasons are simply left out.
+- **`newEpisodes`** in the log is the change in the total `episodes` row count. It counts newly listed episodes, including future-dated ones, not newly *released* ones.
+
+### 6. Rendering the show page
+
+`getShowDetail` returns the show's progress row (the same SQL as the list), or `null` if the show isn't on the user's watchlist, which leads to `notFound()`. It also returns every released episode, grouped by season.
+
+Only one season's episodes are rendered: `?season=N` if that season has released episodes, otherwise the season of the next unwatched episode, otherwise the last season. Other seasons render as `<Link replace scroll={false}>` rows.
+
+## Routes and server actions
+
+Pages (all dynamic, with Partial Prerendering: a static shell plus Suspense-streamed data):
+
+| Route | Server Components and data |
+| --- | --- |
+| `/` | `redirect("/tv")` |
+| `/tv` | `SyncStatus` (`getLastSyncAt`) · `TvPanel` → `SearchResults` (`searchTv`, `watchlistShowTmdbIds`) · `Watchlist` (`getShowWatchlist`) |
+| `/tv/[showId]` | `Show` (`getShowDetail`), with `?season=` choosing the open season |
+| `/movies` | `MoviesPanel` → `SearchResults` (`searchMovies`, `watchlistMovieTmdbIds`) · `Watchlist` (`getMovieWatchlist`) |
+
+Server Actions. These are the only way to change data; each is a POST to the page URL that Next.js creates automatically:
+
+| Action | Arguments (validated with) | Effect | Afterwards |
+| --- | --- | --- | --- |
+| `addMovie` | `{tmdbId: assertId, title: assertTitle, releaseYear: assertYear, posterPath: assertImagePath}` | upsert movie + add to watchlist | `refresh()` |
+| `removeMovie` | `movieId: assertId` | delete watchlist row | `refresh()` |
+| `markMovieWatched` | `movieId: assertId, watched: assertBoolean` | insert or delete watch events | `refresh()` |
+| `addShow` | `tmdbId: assertId` | `importShow` + add to watchlist | `refresh()` |
+| `removeShow` | `showId: assertId` | delete watchlist row | `redirect("/tv")` |
+| `markEpisode` | `episodeId: assertId, watched: assertBoolean` | single episode | `refresh()` |
+| `markUpTo` | `episodeId: assertId` | throws `"Episode not found"` if the id doesn't exist | `refresh()` |
+| `markSeason` | `showId: assertId, season: integer ≥ 1, watched: assertBoolean` | season scope | `refresh()` |
+| `markShow` | `showId: assertId, watched: assertBoolean` | whole show | `refresh()` |
+| `syncNow` | none | `syncAll` (ignores whether a sync is due, but respects the lock) and logs the result | `refresh()` |
+
+Arguments are attached with `action.bind(null, …)` in Server Components, so forms carry no input fields of their own. All ids are Nightjar's internal ids, except `addMovie.tmdbId` and `addShow.tmdbId`.
+
+## TMDB integration
+
+`lib/tmdb.ts` wraps the v3 API at `https://api.themoviedb.org/3`:
+
+- **Authentication:** `Authorization: Bearer $TMDB_TOKEN`. The token is read lazily on each request, so importing the module never fails when it's missing.
+- **Language:** every request carries `language=$TMDB_LANGUAGE` (default `en-US`).
+- **Endpoints used:** `/search/movie`, `/search/tv`, and `/tv/{id}` with `append_to_response=season/N,…`. Nothing else.
+- **Rate limiting:** an HTTP 429 response is retried up to 3 times. The client waits for the number of seconds in `Retry-After` if present, otherwise 1 s, 2 s, then 4 s. TMDB sent no rate-limit headers during the spike.
+- **Errors:** other non-2xx responses throw `TmdbError(status)`. A 401 has a dedicated message pointing at `TMDB_TOKEN`.
+- **Images:** loaded by the browser directly from `https://image.tmdb.org/t/p/{w92|w342}{poster_path}` through `next/image` with `unoptimized: true`, since TMDB already serves fixed sizes. `remotePatterns` only allows `https://image.tmdb.org/t/p/**`.
+
+TMDB behaviour the design depends on, verified with `npm run spike` on 2026-10-21:
+
+| Behaviour | Result | Relied on by |
+| --- | --- | --- |
+| Appending up to 20 `season/N` items | All 20 returned (The Simpsons: 441 episodes in 1 call) | `importShow` |
+| Appending 21 items | The **whole request fails** with HTTP 400 | `getShow` refuses more than 20 before sending |
+| Appending seasons that don't exist | Silently left out, HTTP 200 | speculative `season/1..20` in import, `latest+1` in sync |
+| `seasons` list includes season 0 | Yes | filtered out with `n > 0` |
+
+Call budget per operation:
+
+| Operation | TMDB calls |
+| --- | --- |
+| Search | 1 per distinct normalised query per hour (0 if the query is under 2 characters) |
+| Add movie | 0 |
+| Add show | 1 + ⌈(seasons not in 1–20) / 20⌉ |
+| Daily sync | per show: 1, plus 1 if more than one new season appeared; ended/canceled shows: 0, except once every 30 days |
+| Rendering any page | 0 |
+
+## Rendering and client-side state
+
+- **Cache Components and Partial Prefetching** are on (`next.config.ts`). Every page puts its data-dependent parts in `<Suspense>`. The `Nav` tab bar calls `usePathname()`, which on the dynamic `/tv/[showId]` route is runtime data. It's therefore wrapped in `<Suspense fallback={<NavLinks />}>`, which shows the same links without the active highlight.
+- **Hidden routes stay mounted.** With Cache Components, Next keeps recently visited routes mounted but hidden (React `<Activity>`), so client state survives navigation. This broke `SearchBox` once: after visiting a show and coming back, the input still held the old query. The fix is that `SearchBox` follows the server-provided `?q=` whenever it changes *and the input isn't focused*. The focus check stops it from overwriting text you're still typing while an earlier search result arrives.
+- **After a mutation**, Server Actions call `refresh()` (from `next/cache`) to re-render the current route with fresh database reads. Nothing is cached, so no tags need invalidating.
+- **Pending state:** `SubmitButton` uses `useFormStatus` to disable itself while its action runs.
+
+## Performance decisions
+
+- **Synchronous SQLite in-process.** Reads cost microseconds and need no connection pool. One connection is kept on `globalThis` so dev reloads reuse it.
+- **One SQL statement per list.** `SHOW_PROGRESS_SQL` computes released and watched counts, the next episode (`row_number() OVER (PARTITION BY show_id ORDER BY season, number)`) and the activity key for all shows at once. It's shared by the list and the detail page.
+- **Only one season of episodes per page.** Measured on The Simpsons (804 released episodes) with the dev server: rendering every season produced 3.2 MB of HTML in about 0.9 s, because each row carries two forms with bound action arguments. Rendering one season brought that to 104 KB in about 0.07 s.
+- **Search:** a 400 ms debounce, a 2-character minimum, the per-process cache and a 10-result cap. TMDB is never queried per result.
+- **Posters:** fixed TMDB sizes with no Next image optimisation. The first 6 posters in each grid use `loading="eager"` (Next flagged one as the largest element on the page); the rest are lazy.
+- **Indexes** cover the hot paths: episodes by `(show_id, season, number)`, and watch events by `(user_id, episode_id)` and `(user_id, movie_id)`.
+
+## Failure handling and edge cases
+
+**TMDB failures**
+
+- **Search failures** (missing token, 401, network errors, exhausted 429 retries) are caught in `SearchResults` and shown inline as *"Search failed: …"*. The watchlist below still renders.
+- **`addShow` failures** propagate to `app/error.tsx` ("Something went wrong", with a hint about TMDB and `TMDB_TOKEN`, and **Try again**). In production builds Next hides the error message from the client. There's no inline error for this case. The error page itself hasn't been exercised in the browser.
+- **A sync failure for one show** is logged (`[sync] show <tmdbId> failed: …`), and the run continues with the next show.
+- **If every show in a run fails** (e.g. offline), `last_sync_at` isn't updated. The check stays due and retries on the next hourly tick. A run with zero shows still counts as successful.
+- **A show that always fails** (e.g. deleted on TMDB, so 404) is retried and logged every day, but never blocks the others.
+
+**Concurrency**
+
+- `sync_lock` lives in the database, so it also guards against a second server process (e.g. `next dev` and `next start` on the same file). A lock older than 1 hour is treated as left by a crashed run and taken over. A process killed mid-sync therefore blocks syncing for up to an hour.
+- Server Actions are dispatched one at a time by the client, and `better-sqlite3` calls are synchronous, so there are no in-process write races.
+
+**Data edge cases**
+
+- **Missing or empty air dates** are stored as `NULL` and never count as released. They appear once TMDB provides a date and a later sync stores it.
+- **Episodes removed upstream** stay in the database (invariant 4) and keep counting towards released and watched totals. Totals can drift slightly above TMDB's for shows that TMDB has reorganised.
+- **Corrections to older seasons aren't picked up by the daily sync**, which only fetches the latest stored season and the next one. Re-adding a show (remove, then add) re-imports every season.
+- **Unusual season numbers** (e.g. `2024`) are handled by the import's "missing seasons" pass. The sync works from `max(season)`, so a later season with a *lower* number than the highest stored one would be missed.
+- **A show with zero released episodes** (premiered according to TMDB but with no episodes listed yet) appears under *To watch* with "No episodes released yet" and no next-episode button.
+- **Search eligibility** uses the first-air date for TV and the release date for movies. A movie with no release date on TMDB can't be found.
+- **Language changes** (`TMDB_LANGUAGE`) don't rewrite stored data. Shows pick up the new language when they're next synced (running shows) or re-added. Movies keep the title from the search result they were added from, and the search cache keeps old-language results for up to an hour.
+- **The search cache is per process**, lost on restart and not shared between a dev and a production server.
+- **The not-found page returns HTTP 200** on `/tv/[showId]`, because `notFound()` runs inside a Suspense boundary after streaming has started. The UI is correct; only the status code differs.
+- **Date boundaries** follow the server machine's time zone, because `localToday()` uses the server's local date.
+
+**UI limitations**
+
+- "Up to here" is only visible on hover or keyboard focus, so it can't be reached by touch.
+- Removing a show is only possible from its show page, not from the list card.
+
+## Security considerations
+
+- **No authentication or authorization.** Every request acts as user 1. Network reachability is the only protection: `npm run dev` and `npm start` bind to `127.0.0.1` (`-H 127.0.0.1` in `package.json`). Passing `-- -H 0.0.0.0`, or running `next dev`/`next start` without the scripts (Next's default is `0.0.0.0`), lets anyone on the network read and change the data.
+- **Server Actions are public POST endpoints.** Every action validates argument types and ranges (`assertId`, `assertBoolean`, `assertTitle` ≤ 500 characters, `assertYear` 1800–3000, `assertImagePath` matching `^/[\w.-]{1,200}$`). Malformed input throws before reaching the database.
+- **Movie details come from the client.** `addMovie` accepts title, year and poster path from the bound form data rather than re-fetching from TMDB. That's what makes adding free, but a crafted request could save a wrong title or poster for a TMDB id. The values are type- and shape-checked, rendered as text by React, and the poster path can only point at `image.tmdb.org/t/p/…`. For a single-user local tool, the 0-call add was judged worth it.
+- **SQL injection:** all values are bound parameters. The only SQL assembled at runtime is `scopeFilter` (fixed fragments chosen by a typed `kind`) and the constant `FINISHED_RECHECK_DAYS`.
+- **Secrets:** `TMDB_TOKEN` is only read on the server and isn't prefixed `NEXT_PUBLIC_`, so it never reaches the browser bundle. `.env*` files are gitignored except `.env.example`.
+- **Outbound requests** go only to `api.themoviedb.org` (from the server) and `image.tmdb.org` (from the browser). External links use `rel="noreferrer"`.
+
+## Scalability constraints
+
+Nightjar is sized for one person and one machine, and the constraints are deliberate:
+
+- **One process, one SQLite file.** There's no support for multiple app instances: the search cache isn't shared, and only the sync lock coordinates processes.
+- **Sequential sync** at roughly one TMDB request per running show per day. A few hundred shows still take seconds to minutes and stay far below TMDB's limits. "Check now" blocks its button until the whole run finishes.
+- **Not compatible with serverless or edge hosting:** it needs a persistent filesystem, a long-running process for `setInterval`, and native `better-sqlite3`.
+- **Multi-user would need more than auth:**
+  - `DEFAULT_USER_ID` is hard-coded in every action and page.
+  - `showsToSync` and `last_sync_at` are global.
+  - The catalog tables are already shared across users by design.
+
+## Testing
+
+`npm test` runs 61 Vitest tests in 8 files. Every test uses an in-memory database (`openDb(":memory:")`) and, where TMDB is involved, a fake `TmdbClient` or `fetch` passed in through the optional parameters, so no network is needed.
+
+| File | Covers |
+| --- | --- |
+| `db.test.ts` (5) | schema creation, user seeding, re-running migrations is a no-op, file creation and reopening, WAL mode, foreign keys, the `watch_events` CHECK |
+| `dates.test.ts` (3) | local date formatting, year extraction, the release rule including empty and `NULL` dates |
+| `tmdb.test.ts` (9) | auth header, language and query params, 429 retry with `Retry-After`, retry limit, 401 message, missing token, season appending and the 20-item split, the over-20 guard, poster URLs |
+| `search.test.ts` (9) | release filtering, the 2-character minimum, cache hits ignoring case and spacing, TTL expiry, filtering by the current date on cached results, the 10-result cap applied after filtering, TV mapping, separate movie and TV caches |
+| `movies.test.ts` (6) | add order, idempotent add with detail refresh, watched transitions, ordering by watch time, history kept on removal, membership ids |
+| `shows.test.ts` (13) | specials skipped, renumbering kept on the same row, empty air dates, progress and next-episode calculation, Watched ↔ To watch including a new episode airing, zero-release shows, activity ordering, watchlist scoping, single and bulk marking (up-to across seasons, season, show), re-add restoring progress, detail grouping, `null` for non-watchlisted shows |
+| `tv-import.test.ts` (3) | one call for 20 or fewer seasons, follow-up calls for seasons beyond 20 and unusual numbers, imported data showing up in the watchlist |
+| `sync.test.ts` (13) | unchanged show costs 1 call with `[latest, latest+1]`, new episode, new season, multi-season jump (second call), status refresh, `showsToSync` selection including the 30-day recheck and watchlist scoping, continuing past failures, all-fail not recorded, lock exclusion and release, stale-lock takeover, due calculation |
+
+**Not covered by automated tests:** React components and pages, the Server Action wrappers, the `setInterval` scheduler and `instrumentation.ts`, and `error.tsx`. These were checked by hand in a browser against real TMDB data during development: search, add, every mark action, remove, season switching, "Check now", the not-found page, bad-token search, startup sync, and no sync during `next build`. There's no end-to-end test suite.
+
+## Maintenance notes
+
+- **Next.js 16.4 differs from older versions** (Cache Components, `refresh()`, `retry` in `error.tsx`, Activity). `AGENTS.md` asks you to read the bundled docs in `node_modules/next/dist/docs/` before changing framework-level code.
+- **After adding a route**, run `npx next typegen` (or start the dev server) before `tsc`. The `PageProps<"/route">` types are generated, and type-checking fails on unknown routes until they are.
+- **Schema changes:** append a new string to `migrations` in `src/lib/schema.ts`. Existing databases apply it at the next `openDb`. Never edit migration 1, because the user's database has already applied it.
+- **Version pins forced by Node 22.11:** `better-sqlite3@^12` (v13's prebuilt binary crashes with a segmentation fault on load), `vitest@^4` (v5 needs Node ≥ 22.12), and `vitest.config.mts` (Node 22.11 can't `require()` ES modules). Revisit them after upgrading Node.
+- **npm quirk:** npm 11.4.2 crashed (`Cannot read properties of null (reading 'edgesOut')`) when *adding* Vitest. It was installed with `--legacy-peer-deps`, while a plain `npm install` from the lockfile works.
+- **`npm run spike`** re-checks the TMDB behaviours in the table above. Run it if TMDB changes its API and imports or syncs start missing seasons.
+- **Unused on purpose:** `shows.last_episode_tmdb_id` is written but never read (see [shows](#shows)). `posterUrl` accepts `w185`/`w500`, but only `w92` and `w342` are used.
+
+## Not implemented
+
+Nothing below exists in the code. These are recorded ideas, not commitments:
+
+- **CSV import** of history from other trackers (agreed and deferred).
+- **Authentication and multiple users.** The `users` table and `user_id` columns are there, but actions and pages hard-code user 1 and the sync is global.
+- **Rewatch tracking.** `watch_events` can hold several events per item, but the UI and write paths keep at most one.
+- **An inline error when adding a show fails**, instead of the route error boundary.
+- **Periodically refreshing older seasons** in the sync, or using `last_episode_tmdb_id` for anything.
+- **A touch-accessible "Up to here".**
+
+Deliberate non-goals, which shouldn't be added without revisiting the project's purpose: calendar views, "new since you last looked", unreleased or upcoming titles, where-to-stream data, ratings, reviews, recommendations and social features.
