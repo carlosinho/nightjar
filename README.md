@@ -15,6 +15,12 @@ Explicitly out of scope: calendars, "new since you last looked" views, where-to-
 
 ## Features
 
+### Dashboard (`/`)
+
+- Everything still to watch in one place: TV shows on top, then movies, each in the same order as on its panel. Watched items stay on the panels.
+- Cards keep their quick actions (**Watched S2E04** for shows, **Mark watched** for movies). Searching and removing happen on the panels, which the section headings link to.
+- The **Nightjar** name and logo in the header link here.
+
 ### Movies (`/movies`)
 
 - Search TMDB by title. Results show `Title (Year)`, so *Street Fighter (1994)* and *Street Fighter (2026)* are easy to tell apart.
@@ -131,7 +137,7 @@ There is no REST or JSON API and there are no route handlers. Pages are server-r
 
 | Route | Purpose | Query parameters |
 | --- | --- | --- |
-| `/` | Redirects to `/tv` | none |
+| `/` | Dashboard: TV shows and movies still to watch | none |
 | `/tv` | TV watchlist and TV search | `q`: search text |
 | `/tv/[showId]` | One show's episodes. `showId` is Nightjar's internal show id, not the TMDB id. Unknown or removed shows render the not-found page. | `season`: which season to expand |
 | `/movies` | Movie watchlist and movie search | `q`: search text |
@@ -151,8 +157,9 @@ Arguments and behaviour are documented in [ARCHITECTURE.md](ARCHITECTURE.md#rout
 src/
   instrumentation.ts        starts the daily-check scheduler when the server boots
   app/
-    layout.tsx              header with TV shows / Movies tabs, TMDB attribution footer
-    page.tsx                redirects / to /tv
+    layout.tsx              header with logo + name (links to /), TV shows / Movies tabs, TMDB attribution footer
+    page.tsx                dashboard: to-watch shows and movies
+    icon.png                logo, also used as the favicon
     error.tsx               error boundary ("Something went wrong" + Try again)
     not-found.tsx           not-found page
     movies/page.tsx         movie search + watchlist
@@ -160,7 +167,7 @@ src/
     tv/page.tsx             TV search + watchlist + "Check now"
     tv/[showId]/page.tsx    show page with the episode checklist
     tv/actions.ts           TV Server Actions
-  components/               nav tabs, poster, debounced search box, search results, submit button
+  components/               nav tabs, poster, show and movie grids, debounced search box, search results, submit button
   lib/
     db.ts, schema.ts        SQLite connection and append-only migrations
     tmdb.ts                 TMDB client

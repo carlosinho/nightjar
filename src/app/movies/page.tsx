@@ -1,13 +1,12 @@
 import { connection } from "next/server";
 import { Suspense } from "react";
-import { Poster } from "@/components/poster";
+import { MovieGrid } from "@/components/movie-grid";
 import { SearchBox } from "@/components/search-box";
 import { SearchResultList } from "@/components/search-result-list";
-import { SubmitButton } from "@/components/submit-button";
 import { DEFAULT_USER_ID, getDb } from "@/lib/db";
-import { getMovieWatchlist, watchlistMovieTmdbIds, type WatchlistMovie } from "@/lib/movies";
+import { getMovieWatchlist, watchlistMovieTmdbIds } from "@/lib/movies";
 import { searchMovies } from "@/lib/search";
-import { addMovie, markMovieWatched, removeMovie } from "./actions";
+import { addMovie } from "./actions";
 
 export default function MoviesPage({ searchParams }: PageProps<"/movies">) {
   return (
@@ -73,41 +72,5 @@ async function Watchlist() {
       <MovieGrid title="To watch" movies={toWatch} empty="Nothing to watch. Search above to add a movie." />
       <MovieGrid title="Watched" movies={watched} empty="Nothing watched yet." />
     </>
-  );
-}
-
-function MovieGrid({ title, movies, empty }: { title: string; movies: WatchlistMovie[]; empty: string }) {
-  return (
-    <div className="space-y-3">
-      <h2 className="text-sm font-semibold uppercase tracking-wide text-zinc-500">
-        {title} <span className="font-normal">({movies.length})</span>
-      </h2>
-      {movies.length === 0 ? (
-        <p className="text-sm text-zinc-500">{empty}</p>
-      ) : (
-        <ul className="grid grid-cols-2 gap-4 sm:grid-cols-4 lg:grid-cols-6">
-          {movies.map((movie, index) => (
-            <li key={movie.id} className="space-y-2">
-              <Poster path={movie.posterPath} alt={movie.title} size="large" eager={index < 6} />
-              <p className="text-sm leading-tight">
-                {movie.title} {movie.releaseYear && <span className="text-zinc-500">({movie.releaseYear})</span>}
-              </p>
-              <div className="flex items-center gap-2">
-                <form action={markMovieWatched.bind(null, movie.id, !movie.watched)}>
-                  <SubmitButton variant={movie.watched ? "secondary" : "primary"}>
-                    {movie.watched ? "Mark unwatched" : "Mark watched"}
-                  </SubmitButton>
-                </form>
-                <form action={removeMovie.bind(null, movie.id)}>
-                  <SubmitButton variant="quiet" label={`Remove ${movie.title}`}>
-                    Remove
-                  </SubmitButton>
-                </form>
-              </div>
-            </li>
-          ))}
-        </ul>
-      )}
-    </div>
   );
 }

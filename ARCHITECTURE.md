@@ -18,7 +18,7 @@ Dependencies point downwards. `src/lib` has no knowledge of Next.js apart from w
 
 | Layer | Modules | Responsibility |
 | --- | --- | --- |
-| Routes | `app/tv/page.tsx`, `app/tv/[showId]/page.tsx`, `app/movies/page.tsx` | Read the URL, call `lib` queries inside `<Suspense>`, render |
+| Routes | `app/page.tsx`, `app/tv/page.tsx`, `app/tv/[showId]/page.tsx`, `app/movies/page.tsx` | Read the URL, call `lib` queries inside `<Suspense>`, render |
 | Mutations | `app/tv/actions.ts`, `app/movies/actions.ts` | Validate arguments (`lib/validate.ts`), call `lib`, then `refresh()` or `redirect()` |
 | Domain and SQL | `lib/movies.ts`, `lib/shows.ts` | Watchlist membership, watch events, progress queries |
 | TMDB-backed workflows | `lib/search.ts`, `lib/tv-import.ts`, `lib/sync.ts` | Search with caching; import a show; refresh shows |
@@ -212,7 +212,7 @@ Pages (all dynamic, with Partial Prerendering: a static shell plus Suspense-stre
 
 | Route | Server Components and data |
 | --- | --- |
-| `/` | `redirect("/tv")` |
+| `/` | `ToWatch` (`getShowWatchlist`, `getMovieWatchlist`, keeping only `toWatch`), rendered with the shared `ShowGrid` and `MovieGrid` |
 | `/tv` | `SyncStatus` (`getLastSyncAt`) · `TvPanel` → `SearchResults` (`searchTv`, `watchlistShowTmdbIds`) · `Watchlist` (`getShowWatchlist`) |
 | `/tv/[showId]` | `Show` (`getShowDetail`), with `?season=` choosing the open season |
 | `/movies` | `MoviesPanel` → `SearchResults` (`searchMovies`, `watchlistMovieTmdbIds`) · `Watchlist` (`getMovieWatchlist`) |
@@ -349,7 +349,7 @@ Nightjar is sized for one person and one machine, and the constraints are delibe
 | `tv-import.test.ts` (3) | one call for 20 or fewer seasons, follow-up calls for seasons beyond 20 and unusual numbers, imported data showing up in the watchlist |
 | `sync.test.ts` (13) | unchanged show costs 1 call with `[latest, latest+1]`, new episode, new season, multi-season jump (second call), status refresh, `showsToSync` selection including the 30-day recheck and watchlist scoping, continuing past failures, all-fail not recorded, lock exclusion and release, stale-lock takeover, due calculation |
 
-**Not covered by automated tests:** React components and pages, the Server Action wrappers, the `setInterval` scheduler and `instrumentation.ts`, and `error.tsx`. These were checked by hand in a browser against real TMDB data during development: search, add, every mark action, remove, season switching, "Check now", the not-found page, bad-token search, startup sync, and no sync during `next build`. There's no end-to-end test suite.
+**Not covered by automated tests:** React components and pages, the Server Action wrappers, the `setInterval` scheduler and `instrumentation.ts`, and `error.tsx`. These were checked by hand in a browser against real TMDB data during development: search, add, every mark action, remove, season switching, "Check now", the not-found page, bad-token search, startup sync, and no sync during `next build`. The dashboard (`/`) was checked to render the to-watch lists, but its mark buttons haven't been clicked there; they're the same Server Actions as on the panels. There's no end-to-end test suite.
 
 ## Maintenance notes
 
@@ -359,6 +359,7 @@ Nightjar is sized for one person and one machine, and the constraints are delibe
 - **Version pins forced by Node 22.11:** `better-sqlite3@^12` (v13's prebuilt binary crashes with a segmentation fault on load), `vitest@^4` (v5 needs Node ≥ 22.12), and `vitest.config.mts` (Node 22.11 can't `require()` ES modules). Revisit them after upgrading Node.
 - **npm quirk:** npm 11.4.2 crashed (`Cannot read properties of null (reading 'edgesOut')`) when *adding* Vitest. It was installed with `--legacy-peer-deps`, while a plain `npm install` from the lockfile works.
 - **`npm run spike`** re-checks the TMDB behaviours in the table above. Run it if TMDB changes its API and imports or syncs start missing seasons.
+- **The logo is served as-is.** `app/icon.png` is both the favicon (Next's `icon` file convention) and the header image, and with `images.unoptimized` on, browsers download the file at its full size. Keep it small.
 - **Unused on purpose:** `shows.last_episode_tmdb_id` is written but never read (see [shows](#shows)). `posterUrl` accepts `w185`/`w500`, but only `w92` and `w342` are used.
 
 ## Not implemented

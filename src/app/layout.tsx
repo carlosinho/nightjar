@@ -1,7 +1,10 @@
 import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
+import Image from "next/image";
+import Link from "next/link";
 import { Suspense } from "react";
 import { Nav, NavLinks } from "@/components/nav";
+import logo from "./icon.png";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -28,7 +31,10 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       <body className="min-h-full flex flex-col">
         <header className="border-b border-zinc-200 dark:border-zinc-800">
           <div className="mx-auto flex w-full max-w-5xl items-center justify-between px-4 py-3">
-            <span className="text-lg font-semibold tracking-tight">Nightjar</span>
+            <Link href="/" className="flex items-center gap-2 text-lg font-semibold tracking-tight">
+              <Image src={logo} alt="" width={40} height={40} loading="eager" />
+              Nightjar
+            </Link>
             <Suspense fallback={<NavLinks />}>
               <Nav />
             </Suspense>
