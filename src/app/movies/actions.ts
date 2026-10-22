@@ -1,6 +1,7 @@
 "use server";
 
 import { refresh } from "next/cache";
+import { redirect } from "next/navigation";
 import { DEFAULT_USER_ID, getDb } from "@/lib/db";
 import { addMovieToWatchlist, removeMovieFromWatchlist, setMovieWatched, type MovieInput } from "@/lib/movies";
 import { assertBoolean, assertId, assertImagePath, assertTitle, assertYear } from "@/lib/validate";
@@ -16,8 +17,11 @@ export async function addMovie(movie: MovieInput) {
   refresh();
 }
 
-export async function removeMovie(movieId: number) {
+/** From the movie's own page (`leavePage`), returns to /movies; elsewhere stays put so a search in ?q= is kept. */
+export async function removeMovie(movieId: number, leavePage: boolean) {
+  const leave = assertBoolean(leavePage);
   removeMovieFromWatchlist(getDb(), DEFAULT_USER_ID, assertId(movieId));
+  if (leave) redirect("/movies");
   refresh();
 }
 

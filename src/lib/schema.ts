@@ -74,4 +74,13 @@ export const migrations: string[] = [
 
   INSERT INTO users (id, name) VALUES (1, 'me');
   `,
+  // Movie page details, fetched from TMDB the first time the page is opened.
+  // details_fetched_at stays NULL until then.
+  `
+  ALTER TABLE movies ADD COLUMN overview TEXT;
+  ALTER TABLE movies ADD COLUMN runtime INTEGER;      -- minutes; NULL when TMDB doesn't know
+  ALTER TABLE movies ADD COLUMN genres TEXT;          -- JSON array of names
+  ALTER TABLE movies ADD COLUMN cast_members TEXT;    -- JSON array of {name, character}, top billed first
+  ALTER TABLE movies ADD COLUMN details_fetched_at TEXT;
+  `,
 ];

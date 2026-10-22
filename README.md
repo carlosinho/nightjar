@@ -18,7 +18,7 @@ Explicitly out of scope: calendars, "new since you last looked" views, where-to-
 ### Dashboard (`/`)
 
 - Everything still to watch in one place: TV shows on top, then movies, each in the same order as on its panel. Watched items stay on the panels.
-- Cards keep their quick actions (**Watched S2E04** for shows, **Mark watched** for movies). Searching and removing happen on the panels, which the section headings link to.
+- Cards keep their quick actions (**Watched S2E04** for shows, the **Watched** checkbox for movies). Searching and removing happen on the panels, which the section headings link to.
 - The **Nightjar** name and logo in the header link here.
 - The sun/moon button in the header switches between light and dark. Until you pick one, the theme follows your OS setting; the choice is remembered in this browser.
 
@@ -28,7 +28,14 @@ Explicitly out of scope: calendars, "new since you last looked" views, where-to-
 - Results include released movies only, at most 10. Titles already on your list show **Added** instead of an **Add** button.
 - Adding a movie takes no extra TMDB call; it's saved from the search result.
 - The watchlist is a poster grid split into **To watch** (most recently added first) and **Watched** (most recently watched first).
-- Each movie has **Mark watched** / **Mark unwatched** and **Remove**. Removing keeps the watch history, so re-adding a movie brings it back as Watched.
+- Clicking a movie's poster or title opens its movie page.
+- Each movie has a **Watched** checkbox and a trash-can button. Removing asks for confirmation first and keeps the watch history, so re-adding a movie brings it back as Watched.
+
+### Movie page (`/movies/[movieId]`)
+
+- Header with the poster, a **TMDB ↗** link to the movie on TMDB, the **Watched** checkbox, and a trash-can button that removes the movie after a confirmation (keeping history) and returns you to `/movies`.
+- Below it: genres and running time, the overview, and the top 10 billed cast members with their characters.
+- The details are fetched from TMDB the first time you open the page (one call) and stored, so later visits work offline. If that first fetch fails, the page says so and tries again next time.
 
 ### TV shows (`/tv`)
 
@@ -43,13 +50,14 @@ Explicitly out of scope: calendars, "new since you last looked" views, where-to-
 
 ### Show page (`/tv/[showId]`)
 
-- Header with the poster, progress, **Mark all watched / unwatched**, and **Remove from watchlist** (which keeps history and returns you to `/tv`).
+- Header with the poster, a **TMDB ↗** link to the show on TMDB, progress, **Mark all watched / unwatched**, and a trash-can button that removes the show after a confirmation (keeping history) and returns you to `/tv`.
 - One season is expanded at a time:
   - By default it's the season with your next unwatched episode, or the latest season if you're caught up.
   - Other seasons are one-line links that open them (`?season=N`).
 - The open season lists its released episodes with:
   - a checkbox to toggle each episode
   - the air date
+  - a link icon to the episode's page on TMDB
   - **Up to here**, which marks every released episode up to and including that one, across earlier seasons too (shown on hover or keyboard focus)
   - **Mark season watched / unwatched**
 - Titles of unwatched episodes are blurred until hovered, to avoid spoilers.
@@ -142,6 +150,7 @@ There is no REST or JSON API and there are no route handlers. Pages are server-r
 | `/tv` | TV watchlist and TV search | `q`: search text |
 | `/tv/[showId]` | One show's episodes. `showId` is Nightjar's internal show id, not the TMDB id. Unknown or removed shows render the not-found page. | `season`: which season to expand |
 | `/movies` | Movie watchlist and movie search | `q`: search text |
+| `/movies/[movieId]` | One movie's details. `movieId` is Nightjar's internal movie id. Unknown or removed movies render the not-found page. The first visit makes 1 TMDB call. | none |
 
 | Server Action | File | TMDB calls |
 | --- | --- | --- |
@@ -164,17 +173,19 @@ src/
     error.tsx               error boundary ("Something went wrong" + Try again)
     not-found.tsx           not-found page
     movies/page.tsx         movie search + watchlist
+    movies/[movieId]/page.tsx  movie page with overview, genres, runtime and cast
     movies/actions.ts       movie Server Actions
     tv/page.tsx             TV search + watchlist + "Check now"
     tv/[showId]/page.tsx    show page with the episode checklist
     tv/actions.ts           TV Server Actions
-  components/               nav tabs, theme toggle, poster, show and movie grids, debounced search box, search results, submit button
+  components/               nav tabs, theme toggle, poster, show and movie grids, debounced search box, search results, submit button, watched checkbox, remove button with confirmation dialog
   lib/
     db.ts, schema.ts        SQLite connection and append-only migrations
     tmdb.ts                 TMDB client
     search.ts               cached, filtered search
     movies.ts, shows.ts     watchlist and watched-state queries
     tv-import.ts            downloads a show with all its episodes
+    movie-details.ts        fetches a movie's page details once
     sync.ts, scheduler.ts   daily new-episode check
     dates.ts, validate.ts   date helpers, Server Action argument checks
     *.test.ts               Vitest tests
@@ -188,7 +199,7 @@ scripts/tmdb-spike.mjs      one-off check of the TMDB behaviour the app relies o
 | `npm run dev` | Development server on `127.0.0.1:3000` |
 | `npm run build` | Production build |
 | `npm start` | Production server on `127.0.0.1:3000`; needs `npm run build` first |
-| `npm test` | Vitest suite (61 tests; in-memory SQLite and a fake TMDB, so no network needed) |
+| `npm test` | Vitest suite (69 tests; in-memory SQLite and a fake TMDB, so no network needed) |
 | `npm run lint` | ESLint |
 | `npm run spike` | Calls TMDB with your token and prints what it returns for the requests the app depends on |
 

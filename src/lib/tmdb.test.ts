@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { createTmdbClient, posterUrl, TmdbError } from "./tmdb";
+import { createTmdbClient, posterUrl, TmdbError, tmdbEpisodeUrl, tmdbMovieUrl, tmdbShowUrl } from "./tmdb";
 
 function jsonResponse(body: unknown, status = 200, headers: Record<string, string> = {}) {
   return new Response(JSON.stringify(body), { status, headers });
@@ -102,6 +102,19 @@ describe("tmdb client", () => {
     expect(seasons).toHaveLength(25);
   });
 
+  it("fetches movie details with credits in one request", async () => {
+    const { client, fetch, calledUrl } = clientWith(
+      jsonResponse({ id: 603, title: "The Matrix", genres: [], credits: { cast: [] } }),
+    );
+
+    const movie = await client.getMovie(603);
+
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(calledUrl().pathname).toBe("/3/movie/603");
+    expect(calledUrl().searchParams.get("append_to_response")).toBe("credits");
+    expect(movie.title).toBe("The Matrix");
+  });
+
   it("refuses to append more than 20 seasons in one request", async () => {
     const { client, fetch } = clientWith();
 
@@ -115,5 +128,13 @@ describe("posterUrl", () => {
     expect(posterUrl("/abc.jpg")).toBe("https://image.tmdb.org/t/p/w342/abc.jpg");
     expect(posterUrl("/abc.jpg", "w92")).toBe("https://image.tmdb.org/t/p/w92/abc.jpg");
     expect(posterUrl(null)).toBeNull();
+  });
+});
+
+describe("TMDB page URLs", () => {
+  it("builds movie, show and episode links on themoviedb.org", () => {
+    expect(tmdbMovieUrl(603)).toBe("https://www.themoviedb.org/movie/603");
+    expect(tmdbShowUrl(1399)).toBe("https://www.themoviedb.org/tv/1399");
+    expect(tmdbEpisodeUrl(1399, 2, 4)).toBe("https://www.themoviedb.org/tv/1399/season/2/episode/4");
   });
 });

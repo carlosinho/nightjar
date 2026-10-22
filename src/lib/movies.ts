@@ -9,6 +9,19 @@ export type MovieInput = {
 
 export type WatchlistMovie = MovieInput & { id: number; watched: boolean };
 
+export type CastMember = { name: string; character: string | null };
+
+/** Shown on the movie page; fetched from TMDB once, on the first visit. */
+export type MovieDetails = {
+  overview: string | null;
+  runtime: number | null;
+  genres: string[];
+  cast: CastMember[];
+};
+
+/** `details` is null until they've been fetched. */
+export type MovieDetail = WatchlistMovie & { details: MovieDetails | null };
+
 /** Saves the movie (refreshing its details if already known) and adds it to the watchlist. */
 export function addMovieToWatchlist(db: Db, userId: number, movie: MovieInput): number {
   return db.transaction(() => {
@@ -60,6 +73,47 @@ export function getMovieWatchlist(db: Db, userId: number): { toWatch: WatchlistM
     toWatch: movies.filter((m) => !m.watched),
     watched: movies.filter((m) => m.watched),
   };
+}
+
+/** One movie on the user's watchlist, or null if it isn't on it. */
+export function getMovieDetail(db: Db, userId: number, movieId: number): MovieDetail | null {
+  const row = db
+    .prepare(
+      `SELECT m.id, m.tmdb_id AS tmdbId, m.title, m.release_year AS releaseYear, m.poster_path AS posterPath,
+              m.overview, m.runtime, m.genres, m.cast_members AS castMembers, m.details_fetched_at AS detailsFetchedAt,
+              EXISTS (SELECT 1 FROM watch_events e WHERE e.user_id = w.user_id AND e.movie_id = m.id) AS watched
+       FROM watchlist_movies w
+       JOIN movies m ON m.id = w.movie_id
+       WHERE w.user_id = ? AND m.id = ?`,
+    )
+    .get(userId, movieId) as
+    | (MovieInput & {
+        id: number;
+        overview: string | null;
+        runtime: number | null;
+        genres: string | null;
+        castMembers: string | null;
+        detailsFetchedAt: string | null;
+        watched: number;
+      })
+    | undefined;
+  if (!row) return null;
+
+  const { overview, runtime, genres, castMembers, detailsFetchedAt, watched, ...movie } = row;
+  return {
+    ...movie,
+    watched: watched === 1,
+    details: detailsFetchedAt
+      ? { overview, runtime, genres: JSON.parse(genres ?? "[]"), cast: JSON.parse(castMembers ?? "[]") }
+      : null,
+  };
+}
+
+export function saveMovieDetails(db: Db, movieId: number, details: MovieDetails): void {
+  db.prepare(
+    `UPDATE movies SET overview = ?, runtime = ?, genres = ?, cast_members = ?, details_fetched_at = datetime('now')
+     WHERE id = ?`,
+  ).run(details.overview, details.runtime, JSON.stringify(details.genres), JSON.stringify(details.cast), movieId);
 }
 
 export function watchlistMovieTmdbIds(db: Db, userId: number): Set<number> {

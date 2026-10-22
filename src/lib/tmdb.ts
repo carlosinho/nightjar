@@ -3,6 +3,7 @@
 
 const API_BASE = "https://api.themoviedb.org/3";
 const IMAGE_BASE = "https://image.tmdb.org/t/p";
+const SITE_BASE = "https://www.themoviedb.org";
 
 /** TMDB rejects a request (HTTP 400) that appends more than 20 items. */
 export const MAX_APPENDED_SEASONS = 20;
@@ -43,6 +44,22 @@ export type TmdbShow = {
   number_of_seasons: number;
   seasons: { season_number: number; episode_count: number; air_date: string | null }[];
   last_episode_to_air: TmdbEpisode | null;
+};
+
+export type TmdbCastMember = {
+  name: string;
+  character: string | null;
+  order: number;
+};
+
+/** Movie details with credits appended. */
+export type TmdbMovie = {
+  id: number;
+  title: string;
+  overview: string | null;
+  runtime: number | null;
+  genres: { id: number; name: string }[];
+  credits: { cast: TmdbCastMember[] };
 };
 
 /** Show details plus any seasons appended to the same request. */
@@ -127,6 +144,11 @@ export function createTmdbClient(options: ClientOptions = {}) {
     return result;
   }
 
+  /** Movie details and cast in one request. */
+  async function getMovie(tmdbId: number): Promise<TmdbMovie> {
+    return get<TmdbMovie>(`/movie/${tmdbId}`, { append_to_response: "credits" });
+  }
+
   async function searchMovies(query: string): Promise<TmdbMovieResult[]> {
     const data = await get<Paged<TmdbMovieResult>>("/search/movie", { query, include_adult: "false" });
     return data.results;
@@ -137,7 +159,7 @@ export function createTmdbClient(options: ClientOptions = {}) {
     return data.results;
   }
 
-  return { searchMovies, searchTv, getShow, getSeasons };
+  return { searchMovies, searchTv, getShow, getSeasons, getMovie };
 }
 
 export type TmdbClient = ReturnType<typeof createTmdbClient>;
@@ -146,4 +168,17 @@ export const tmdb = createTmdbClient();
 
 export function posterUrl(path: string | null, size: "w92" | "w185" | "w342" | "w500" = "w342") {
   return path ? `${IMAGE_BASE}/${size}${path}` : null;
+}
+
+/** Pages on themoviedb.org, by TMDB id (not Nightjar's internal ids). */
+export function tmdbMovieUrl(tmdbId: number) {
+  return `${SITE_BASE}/movie/${tmdbId}`;
+}
+
+export function tmdbShowUrl(tmdbId: number) {
+  return `${SITE_BASE}/tv/${tmdbId}`;
+}
+
+export function tmdbEpisodeUrl(showTmdbId: number, season: number, number: number) {
+  return `${tmdbShowUrl(showTmdbId)}/season/${season}/episode/${number}`;
 }

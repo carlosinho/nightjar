@@ -3,10 +3,13 @@ import { notFound } from "next/navigation";
 import { connection } from "next/server";
 import { Suspense } from "react";
 import { Poster } from "@/components/poster";
+import { RemoveButton } from "@/components/remove-button";
 import { SubmitButton } from "@/components/submit-button";
+import { WatchedCheckbox } from "@/components/watched-checkbox";
 import { localToday } from "@/lib/dates";
 import { DEFAULT_USER_ID, getDb } from "@/lib/db";
 import { episodeCode, getShowDetail, isShowWatched, type ShowDetail, type ShowEpisode } from "@/lib/shows";
+import { tmdbEpisodeUrl, tmdbShowUrl } from "@/lib/tmdb";
 import { markEpisode, markSeason, markShow, markUpTo, removeShow } from "../actions";
 
 export default function ShowPage({ params, searchParams }: PageProps<"/tv/[showId]">) {
@@ -43,21 +46,31 @@ async function Show({ params, searchParams }: Pick<PageProps<"/tv/[showId]">, "p
           <Poster path={show.posterPath} alt={show.name} size="large" eager />
         </div>
         <div className="space-y-3">
-          <h1 className="text-xl font-semibold">
-            {show.name} {show.firstAirYear && <span className="font-normal text-zinc-500 dark:text-zinc-400">({show.firstAirYear})</span>}
-          </h1>
+          <div className="flex flex-wrap items-baseline gap-x-3">
+            <h1 className="text-xl font-semibold">
+              {show.name} {show.firstAirYear && <span className="font-normal text-zinc-500 dark:text-zinc-400">({show.firstAirYear})</span>}
+            </h1>
+            <a
+              href={tmdbShowUrl(show.tmdbId)}
+              target="_blank"
+              rel="noreferrer"
+              className="text-sm text-zinc-500 hover:text-zinc-900 hover:underline dark:text-zinc-400 dark:hover:text-zinc-100"
+            >
+              TMDB ↗
+            </a>
+          </div>
           <p className="text-sm text-zinc-500 dark:text-zinc-400">
             {show.watchedCount} / {show.releasedCount} released episodes watched
             {show.next && ` · next ${episodeCode(show.next)}`}
           </p>
-          <div className="flex gap-2">
+          <div className="flex items-center gap-2">
             {show.releasedCount > 0 && (
               <form action={markShow.bind(null, show.id, !allWatched)}>
                 <SubmitButton>{allWatched ? "Mark all unwatched" : "Mark all watched"}</SubmitButton>
               </form>
             )}
             <form action={removeShow.bind(null, show.id)}>
-              <SubmitButton variant="quiet">Remove from watchlist</SubmitButton>
+              <RemoveButton name={show.name} />
             </form>
           </div>
         </div>
@@ -128,7 +141,7 @@ function Season({
         </div>
         <ol className="divide-y divide-zinc-100 dark:divide-zinc-900">
           {episodes.map((episode) => (
-            <Episode key={episode.id} season={season} episode={episode} />
+            <Episode key={episode.id} showTmdbId={show.tmdbId} season={season} episode={episode} />
           ))}
         </ol>
       </div>
@@ -136,23 +149,12 @@ function Season({
   );
 }
 
-function Episode({ season, episode }: { season: number; episode: ShowEpisode }) {
+function Episode({ showTmdbId, season, episode }: { showTmdbId: number; season: number; episode: ShowEpisode }) {
   const code = episodeCode({ season, number: episode.number });
   return (
     <li className="group flex items-center gap-3 px-3 py-1.5 text-sm">
       <form action={markEpisode.bind(null, episode.id, !episode.watched)}>
-        <button
-          type="submit"
-          aria-label={`Mark ${code} ${episode.watched ? "unwatched" : "watched"}`}
-          aria-pressed={episode.watched}
-          className={`flex h-5 w-5 items-center justify-center rounded border text-xs ${
-            episode.watched
-              ? "border-zinc-900 bg-zinc-900 text-white dark:border-zinc-100 dark:bg-zinc-100 dark:text-zinc-900"
-              : "border-zinc-400 hover:border-zinc-900 dark:hover:border-zinc-100"
-          }`}
-        >
-          {episode.watched && "✓"}
-        </button>
+        <WatchedCheckbox watched={episode.watched} label={`Mark ${code} ${episode.watched ? "unwatched" : "watched"}`} />
       </form>
       <span className="w-8 shrink-0 tabular-nums text-zinc-500 dark:text-zinc-400">E{episode.number}</span>
       <span
@@ -173,6 +175,24 @@ function Episode({ season, episode }: { season: number; episode: ShowEpisode }) 
           </form>
         )}
       </div>
+      <a
+        href={tmdbEpisodeUrl(showTmdbId, season, episode.number)}
+        target="_blank"
+        rel="noreferrer"
+        aria-label={`${code} on TMDB`}
+        title="Open on TMDB"
+        className="shrink-0 rounded p-1 text-zinc-400 hover:text-zinc-900 dark:text-zinc-500 dark:hover:text-zinc-100"
+      >
+        <svg
+          viewBox="0 0 24 24"
+          aria-hidden="true"
+          className="size-3.5 fill-none stroke-current stroke-2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        >
+          <path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" />
+        </svg>
+      </a>
     </li>
   );
 }

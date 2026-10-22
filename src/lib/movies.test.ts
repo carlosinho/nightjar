@@ -2,8 +2,10 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { DEFAULT_USER_ID as USER, openDb, type Db } from "./db";
 import {
   addMovieToWatchlist,
+  getMovieDetail,
   getMovieWatchlist,
   removeMovieFromWatchlist,
+  saveMovieDetails,
   setMovieWatched,
   watchlistMovieTmdbIds,
 } from "./movies";
@@ -75,5 +77,41 @@ describe("movie watchlist", () => {
     addMovieToWatchlist(db, USER, streetFighter1994);
 
     expect(watchlistMovieTmdbIds(db, USER)).toEqual(new Set([11667]));
+  });
+});
+
+describe("movie detail", () => {
+  const details = {
+    overview: "A street fight.",
+    runtime: 102,
+    genres: ["Action", "Thriller"],
+    cast: [{ name: "Jean-Claude Van Damme", character: "Guile" }, { name: "Extra", character: null }],
+  };
+
+  it("returns the movie with no details until they're saved, then the saved details", () => {
+    const id = addMovieToWatchlist(db, USER, streetFighter1994);
+    setMovieWatched(db, USER, id, true);
+
+    expect(getMovieDetail(db, USER, id)).toEqual({ id, ...streetFighter1994, watched: true, details: null });
+
+    saveMovieDetails(db, id, details);
+    expect(getMovieDetail(db, USER, id)?.details).toEqual(details);
+  });
+
+  it("keeps saved details when the movie is added again from search", () => {
+    const id = addMovieToWatchlist(db, USER, streetFighter1994);
+    saveMovieDetails(db, id, details);
+
+    addMovieToWatchlist(db, USER, { ...streetFighter1994, posterPath: "/new.jpg" });
+
+    expect(getMovieDetail(db, USER, id)).toMatchObject({ posterPath: "/new.jpg", details });
+  });
+
+  it("is null for movies that aren't on the watchlist", () => {
+    const id = addMovieToWatchlist(db, USER, streetFighter1994);
+    removeMovieFromWatchlist(db, USER, id);
+
+    expect(getMovieDetail(db, USER, id)).toBeNull();
+    expect(getMovieDetail(db, USER, 999)).toBeNull();
   });
 });
