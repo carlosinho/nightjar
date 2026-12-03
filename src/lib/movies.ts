@@ -5,19 +5,27 @@ export type MovieInput = {
   title: string;
   releaseYear: number | null;
   posterPath: string | null;
+  /** Wide image for page headers; from the search result, refreshed by the details fetch. */
+  backdropPath: string | null;
   /** TMDB user rating, 0–10; null when nobody has voted. */
   rating: number | null;
 };
 
 export type WatchlistMovie = MovieInput & { id: number; watched: boolean };
 
-export type CastMember = { name: string; character: string | null };
+/** Shared by movie and show casts. */
+export type CastMember = { name: string; character: string | null; profilePath: string | null };
 
-/** Shown on the movie page; fetched from TMDB once, on the first visit. */
+/** Shown on the movie page; fetched from TMDB once, by the sync or on the first visit. */
 export type MovieDetails = {
   overview: string | null;
+  tagline: string | null;
   runtime: number | null;
+  /** ISO 639-1 code, e.g. "en". */
+  originalLanguage: string | null;
   genres: string[];
+  directors: string[];
+  writers: string[];
   cast: CastMember[];
 };
 
@@ -36,14 +44,14 @@ export function addMovieToWatchlist(db: Db, userId: number, movie: MovieInput): 
   return db.transaction(() => {
     const id = db
       .prepare(
-        `INSERT INTO movies (tmdb_id, title, release_year, poster_path, rating) VALUES (?, ?, ?, ?, ?)
+        `INSERT INTO movies (tmdb_id, title, release_year, poster_path, backdrop_path, rating) VALUES (?, ?, ?, ?, ?, ?)
          ON CONFLICT (tmdb_id) DO UPDATE SET
            title = excluded.title, release_year = excluded.release_year, poster_path = excluded.poster_path,
-           rating = excluded.rating
+           backdrop_path = excluded.backdrop_path, rating = excluded.rating
          RETURNING id`,
       )
       .pluck()
-      .get(movie.tmdbId, movie.title, movie.releaseYear, movie.posterPath, movie.rating) as number;
+      .get(movie.tmdbId, movie.title, movie.releaseYear, movie.posterPath, movie.backdropPath, movie.rating) as number;
     db.prepare("INSERT OR IGNORE INTO watchlist_movies (user_id, movie_id) VALUES (?, ?)").run(userId, id);
     return id;
   })();
@@ -69,7 +77,8 @@ export function setMovieWatched(db: Db, userId: number, movieId: number, watched
 export function getMovieWatchlist(db: Db, userId: number): { toWatch: WatchlistMovie[]; watched: WatchlistMovie[] } {
   const rows = db
     .prepare(
-      `SELECT m.id, m.tmdb_id AS tmdbId, m.title, m.release_year AS releaseYear, m.poster_path AS posterPath, m.rating,
+      `SELECT m.id, m.tmdb_id AS tmdbId, m.title, m.release_year AS releaseYear, m.poster_path AS posterPath,
+              m.backdrop_path AS backdropPath, m.rating,
               (SELECT max(e.id) FROM watch_events e WHERE e.user_id = w.user_id AND e.movie_id = m.id) AS lastWatchId
        FROM watchlist_movies w
        JOIN movies m ON m.id = w.movie_id
@@ -89,8 +98,10 @@ export function getMovieWatchlist(db: Db, userId: number): { toWatch: WatchlistM
 export function getMovieDetail(db: Db, userId: number, movieId: number): MovieDetail | null {
   const row = db
     .prepare(
-      `SELECT m.id, m.tmdb_id AS tmdbId, m.title, m.release_year AS releaseYear, m.poster_path AS posterPath, m.rating,
-              m.overview, m.runtime, m.genres, m.cast_members AS castMembers, m.details_fetched_at AS detailsFetchedAt,
+      `SELECT m.id, m.tmdb_id AS tmdbId, m.title, m.release_year AS releaseYear, m.poster_path AS posterPath,
+              m.backdrop_path AS backdropPath, m.rating, m.overview, m.tagline, m.runtime,
+              m.original_language AS originalLanguage, m.genres, m.directors, m.writers,
+              m.cast_members AS castMembers, m.details_fetched_at AS detailsFetchedAt,
               EXISTS (SELECT 1 FROM watch_events e WHERE e.user_id = w.user_id AND e.movie_id = m.id) AS watched
        FROM watchlist_movies w
        JOIN movies m ON m.id = w.movie_id
@@ -100,8 +111,12 @@ export function getMovieDetail(db: Db, userId: number, movieId: number): MovieDe
     | (MovieInput & {
         id: number;
         overview: string | null;
+        tagline: string | null;
         runtime: number | null;
+        originalLanguage: string | null;
         genres: string | null;
+        directors: string | null;
+        writers: string | null;
         castMembers: string | null;
         detailsFetchedAt: string | null;
         watched: number;
@@ -109,42 +124,85 @@ export function getMovieDetail(db: Db, userId: number, movieId: number): MovieDe
     | undefined;
   if (!row) return null;
 
-  const { overview, runtime, genres, castMembers, detailsFetchedAt, watched, ...movie } = row;
+  const {
+    overview,
+    tagline,
+    runtime,
+    originalLanguage,
+    genres,
+    directors,
+    writers,
+    castMembers,
+    detailsFetchedAt,
+    watched,
+    ...movie
+  } = row;
   return {
     ...movie,
     watched: watched === 1,
     details: detailsFetchedAt
-      ? { overview, runtime, genres: JSON.parse(genres ?? "[]"), cast: JSON.parse(castMembers ?? "[]") }
+      ? {
+          overview,
+          tagline,
+          runtime,
+          originalLanguage,
+          genres: parseList(genres),
+          directors: parseList(directors),
+          writers: parseList(writers),
+          cast: parseCast(castMembers),
+        }
       : null,
   };
 }
 
-/** Saves the movie page details, plus the rating that comes with them. */
-export function saveMovieDetails(db: Db, movieId: number, details: MovieDetails, rating: number | null): void {
+/** JSON array column; NULL reads as empty. */
+export function parseList(json: string | null): string[] {
+  return JSON.parse(json ?? "[]");
+}
+
+/** Cast saved before photos were stored has no `profilePath`. */
+export function parseCast(json: string | null): CastMember[] {
+  return (JSON.parse(json ?? "[]") as CastMember[]).map((member) => ({ ...member, profilePath: member.profilePath ?? null }));
+}
+
+/** Saves the movie page details, plus the rating and backdrop that come with them. */
+export function saveMovieDetails(
+  db: Db,
+  movieId: number,
+  details: MovieDetails,
+  { rating, backdropPath }: { rating: number | null; backdropPath: string | null },
+): void {
   db.prepare(
-    `UPDATE movies SET overview = ?, runtime = ?, genres = ?, cast_members = ?, rating = ?,
-       details_fetched_at = datetime('now')
-     WHERE id = ?`,
-  ).run(
-    details.overview,
-    details.runtime,
-    JSON.stringify(details.genres),
-    JSON.stringify(details.cast),
+    `UPDATE movies SET overview = :overview, tagline = :tagline, runtime = :runtime,
+       original_language = :originalLanguage, genres = :genres, directors = :directors, writers = :writers,
+       cast_members = :cast, rating = :rating, backdrop_path = :backdropPath, details_fetched_at = datetime('now')
+     WHERE id = :id`,
+  ).run({
+    id: movieId,
+    overview: details.overview,
+    tagline: details.tagline,
+    runtime: details.runtime,
+    originalLanguage: details.originalLanguage,
+    genres: JSON.stringify(details.genres),
+    directors: JSON.stringify(details.directors),
+    writers: JSON.stringify(details.writers),
+    cast: JSON.stringify(details.cast),
     rating,
-    movieId,
-  );
+    backdropPath,
+  });
 }
 
 /**
- * Watchlisted movies with neither details nor a rating: added without one, or
- * from before ratings were stored. The daily sync fetches each once.
+ * Watchlisted movies whose details haven't been fetched: added since the last sync
+ * (and not opened yet), or from before migrations 3 and 4. The daily sync fetches
+ * each once, so movie pages and the home banner rarely need TMDB.
  */
 export function moviesToFetch(db: Db): { id: number; tmdbId: number }[] {
   return db
     .prepare(
       `SELECT DISTINCT m.id, m.tmdb_id AS tmdbId FROM movies m
        JOIN watchlist_movies w ON w.movie_id = m.id
-       WHERE m.details_fetched_at IS NULL AND m.rating IS NULL
+       WHERE m.details_fetched_at IS NULL
        ORDER BY m.id`,
     )
     .all() as { id: number; tmdbId: number }[];

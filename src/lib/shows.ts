@@ -1,4 +1,5 @@
 import type { Db } from "./db";
+import { parseCast, parseList, type CastMember } from "./movies";
 
 export type ShowInput = {
   tmdbId: number;
@@ -9,6 +10,11 @@ export type ShowInput = {
   lastEpisodeTmdbId: number | null;
   /** TMDB user rating, 0–10; null when nobody has voted. */
   rating: number | null;
+  backdropPath: string | null;
+  overview: string | null;
+  tagline: string | null;
+  genres: string[];
+  creators: string[];
 };
 
 export type EpisodeInput = {
@@ -35,31 +41,39 @@ export type WatchlistShow = {
 
 export type ShowEpisode = { id: number; number: number; name: string | null; airDate: string; watched: boolean };
 
-export type ShowDetail = WatchlistShow & { seasons: { season: number; episodes: ShowEpisode[] }[] };
+/** Stored by every import and sync. `status` is TMDB's, e.g. "Ended". */
+export type ShowInfo = {
+  status: string | null;
+  backdropPath: string | null;
+  overview: string | null;
+  tagline: string | null;
+  genres: string[];
+  creators: string[];
+};
+
+/** `cast` is null until it's been fetched, on the first visit to the show page. */
+export type ShowDetail = WatchlistShow &
+  ShowInfo & { seasons: { season: number; episodes: ShowEpisode[] }[]; cast: CastMember[] | null };
 
 /** Inserts or refreshes a show and its episodes. Specials (season 0) are skipped. */
 export function saveShow(db: Db, show: ShowInput, episodes: EpisodeInput[]): number {
   return db.transaction(() => {
     const showId = db
       .prepare(
-        `INSERT INTO shows (tmdb_id, name, first_air_year, poster_path, tmdb_status, last_episode_tmdb_id, rating, synced_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now'))
+        `INSERT INTO shows (tmdb_id, name, first_air_year, poster_path, tmdb_status, last_episode_tmdb_id, rating,
+                            backdrop_path, overview, tagline, genres, creators, synced_at)
+         VALUES (:tmdbId, :name, :firstAirYear, :posterPath, :tmdbStatus, :lastEpisodeTmdbId, :rating,
+                 :backdropPath, :overview, :tagline, :genres, :creators, datetime('now'))
          ON CONFLICT (tmdb_id) DO UPDATE SET
            name = excluded.name, first_air_year = excluded.first_air_year, poster_path = excluded.poster_path,
            tmdb_status = excluded.tmdb_status, last_episode_tmdb_id = excluded.last_episode_tmdb_id,
-           rating = excluded.rating, synced_at = excluded.synced_at
+           rating = excluded.rating, backdrop_path = excluded.backdrop_path, overview = excluded.overview,
+           tagline = excluded.tagline, genres = excluded.genres, creators = excluded.creators,
+           synced_at = excluded.synced_at
          RETURNING id`,
       )
       .pluck()
-      .get(
-        show.tmdbId,
-        show.name,
-        show.firstAirYear,
-        show.posterPath,
-        show.tmdbStatus,
-        show.lastEpisodeTmdbId,
-        show.rating,
-      ) as number;
+      .get({ ...show, genres: JSON.stringify(show.genres), creators: JSON.stringify(show.creators) }) as number;
 
     // Episodes are matched on TMDB's id, so renumbering upstream keeps watch history.
     // Episodes TMDB stops listing are kept rather than deleted, for the same reason.
@@ -193,7 +207,35 @@ export function getShowDetail(db: Db, userId: number, showId: number, today: str
     if (seasons.at(-1)?.season !== season) seasons.push({ season, episodes: [] });
     seasons.at(-1)!.episodes.push({ ...episode, watched: watched === 1 });
   }
-  return { ...toWatchlistShow(row), seasons };
+
+  const info = db
+    .prepare(
+      `SELECT tmdb_status AS status, backdrop_path AS backdropPath, overview, tagline, genres, creators,
+              cast_members AS castMembers, cast_fetched_at AS castFetchedAt
+       FROM shows WHERE id = ?`,
+    )
+    .get(showId) as Omit<ShowInfo, "genres" | "creators"> & {
+    genres: string | null;
+    creators: string | null;
+    castMembers: string | null;
+    castFetchedAt: string | null;
+  };
+  const { genres, creators, castMembers, castFetchedAt, ...rest } = info;
+  return {
+    ...toWatchlistShow(row),
+    ...rest,
+    genres: parseList(genres),
+    creators: parseList(creators),
+    seasons,
+    cast: castFetchedAt ? parseCast(castMembers) : null,
+  };
+}
+
+export function saveShowCast(db: Db, showId: number, cast: CastMember[]): void {
+  db.prepare("UPDATE shows SET cast_members = ?, cast_fetched_at = datetime('now') WHERE id = ?").run(
+    JSON.stringify(cast),
+    showId,
+  );
 }
 
 export function setEpisodeWatched(db: Db, userId: number, episodeId: number, watched: boolean): void {

@@ -55,13 +55,14 @@ async function ToWatch() {
   );
 }
 
-/** What the home banner shows. Phase B adds a backdrop, and an overview for shows. */
+/** What the home banner shows. */
 type Featured = {
   kind: "Movie" | "Series";
   href: string;
   tmdbUrl: string;
   title: string;
   posterPath: string | null;
+  backdropPath: string | null;
   rating: number | null;
   facts: string[];
   overview: string | null;
@@ -85,6 +86,7 @@ function featuredItem(db: Db, today: string, shows: WatchlistShow[], movies: Wat
       tmdbUrl: tmdbShowUrl(show.tmdbId),
       title: show.name,
       posterPath: show.posterPath,
+      backdropPath: show.backdropPath,
       rating: show.rating,
       facts: [
         show.firstAirYear && String(show.firstAirYear),
@@ -92,7 +94,7 @@ function featuredItem(db: Db, today: string, shows: WatchlistShow[], movies: Wat
         show.releasedCount > 0 && `${show.watchedCount} / ${show.releasedCount} episodes`,
         show.next && `Next ${episodeCode(show.next)}`,
       ].filter((fact): fact is string => !!fact),
-      overview: null,
+      overview: show.overview,
     };
   }
 
@@ -105,13 +107,14 @@ function featuredItem(db: Db, today: string, shows: WatchlistShow[], movies: Wat
     tmdbUrl: tmdbMovieUrl(movie.tmdbId),
     title: movie.title,
     posterPath: movie.posterPath,
+    backdropPath: movie.backdropPath,
     rating: movie.rating,
     facts: [
       movie.releaseYear && String(movie.releaseYear),
       details?.runtime && formatRuntime(details.runtime),
       ...(details?.genres.slice(0, 3) ?? []),
     ].filter((fact): fact is string => !!fact),
-    // Stored once the movie page has been opened, or by the sync.
+    // Stored by the sync, or once the movie page has been opened.
     overview: details?.overview ?? null,
   };
 }
@@ -120,7 +123,7 @@ function featuredItem(db: Db, today: string, shows: WatchlistShow[], movies: Wat
 function FeaturedHero({ featured }: { featured: Featured | null }) {
   if (!featured) return null;
   return (
-    <Hero posterPath={featured.posterPath}>
+    <Hero posterPath={featured.posterPath} backdropPath={featured.backdropPath}>
       <div className="flex items-end justify-between gap-8 p-6 sm:p-10">
         <div className="min-w-0 space-y-4">
           <p className="text-xs font-semibold uppercase tracking-widest text-muted">From your list</p>

@@ -13,6 +13,7 @@ export async function addMovie(movie: MovieInput) {
     title: assertTitle(movie?.title),
     releaseYear: assertYear(movie?.releaseYear),
     posterPath: assertImagePath(movie?.posterPath),
+    backdropPath: assertImagePath(movie?.backdropPath),
     rating: assertRating(movie?.rating),
   });
   refresh();

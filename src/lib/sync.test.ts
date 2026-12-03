@@ -35,6 +35,8 @@ function fakeTmdb() {
       poster_path: null,
       status: show.status,
       vote_average: 7.5,
+      backdrop_path: "/show-wide.jpg",
+      overview: `About show ${tmdbId}`,
       number_of_seasons: show.seasons.size,
       seasons: [...show.seasons.keys()].map((n) => ({ season_number: n, episode_count: 0, air_date: null })),
       last_episode_to_air: null,
@@ -50,6 +52,7 @@ function fakeTmdb() {
       runtime: 100,
       genres: [],
       vote_average: 6.9,
+      backdrop_path: "/wide.jpg",
       credits: { cast: [] },
     }),
   );
@@ -124,7 +127,12 @@ describe("syncShow", () => {
     tmdb.shows.get(1)!.status = "Ended";
     await syncShow(db, 1, tmdb.client);
 
-    expect(db.prepare("SELECT tmdb_status, rating FROM shows").get()).toEqual({ tmdb_status: "Ended", rating: 7.5 });
+    expect(db.prepare("SELECT tmdb_status, rating, backdrop_path, overview FROM shows").get()).toEqual({
+      tmdb_status: "Ended",
+      rating: 7.5,
+      backdrop_path: "/show-wide.jpg",
+      overview: "About show 1",
+    });
   });
 });
 
@@ -160,19 +168,19 @@ describe("syncAll", () => {
     expect(getLastSyncAt(db)).toBe(5000);
   });
 
-  it("fetches details and rating once for movies that have neither", async () => {
-    const rated = addMovieToWatchlist(db, USER, { tmdbId: 1, title: "Rated", releaseYear: 2020, posterPath: null, rating: 8 });
-    const unrated = addMovieToWatchlist(db, USER, { tmdbId: 2, title: "New", releaseYear: 2020, posterPath: null, rating: null });
-    const fetched = addMovieToWatchlist(db, USER, { tmdbId: 3, title: "Seen", releaseYear: 2020, posterPath: null, rating: null });
-    saveMovieDetails(db, fetched, { overview: null, runtime: null, genres: [], cast: [] }, null);
+  it("fetches details once for movies that don't have them, refreshing rating and backdrop", async () => {
+    const movie = { releaseYear: 2020, posterPath: null, backdropPath: null };
+    const added = addMovieToWatchlist(db, USER, { ...movie, tmdbId: 1, title: "New", rating: 8 });
+    const fetched = addMovieToWatchlist(db, USER, { ...movie, tmdbId: 2, title: "Seen", rating: null });
+    const empty = { overview: null, tagline: null, runtime: null, originalLanguage: null, genres: [], directors: [], writers: [], cast: [] };
+    saveMovieDetails(db, fetched, empty, { rating: null, backdropPath: null });
 
     const result = await syncAll(db, { client: tmdb.client, now: 5000 });
 
     expect(result).toMatchObject({ movies: 1, failed: 0 });
     expect(tmdb.getMovie).toHaveBeenCalledTimes(1);
-    expect(tmdb.getMovie).toHaveBeenCalledWith(2);
-    expect(getMovieDetail(db, USER, unrated)).toMatchObject({ rating: 6.9, details: { runtime: 100 } });
-    expect(getMovieDetail(db, USER, rated)?.details).toBeNull();
+    expect(tmdb.getMovie).toHaveBeenCalledWith(1);
+    expect(getMovieDetail(db, USER, added)).toMatchObject({ rating: 6.9, backdropPath: "/wide.jpg", details: { runtime: 100 } });
 
     await syncAll(db, { client: tmdb.client, now: 5000 + SYNC_INTERVAL_MS });
     expect(tmdb.getMovie).toHaveBeenCalledTimes(1);

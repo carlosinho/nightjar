@@ -2,6 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { connection } from "next/server";
 import { Suspense } from "react";
+import { CastList } from "@/components/cast-list";
 import { Chip } from "@/components/chip";
 import { Breadcrumb, Hero, heroLinkClass } from "@/components/hero";
 import { Rating } from "@/components/media-list";
@@ -12,6 +13,7 @@ import { SubmitButton } from "@/components/submit-button";
 import { WatchedCheckbox } from "@/components/watched-checkbox";
 import { localToday } from "@/lib/dates";
 import { DEFAULT_USER_ID, getDb } from "@/lib/db";
+import { ensureShowCast } from "@/lib/show-details";
 import { episodeCode, getShowDetail, isShowWatched, type ShowDetail, type ShowEpisode } from "@/lib/shows";
 import { tmdbEpisodeUrl, tmdbShowUrl } from "@/lib/tmdb";
 import { markEpisode, markSeason, markShow, markUpTo, removeShow } from "../actions";
@@ -44,7 +46,7 @@ async function Show({ params, searchParams }: Pick<PageProps<"/tv/[showId]">, "p
   const seasonCount = show.seasons.length;
   return (
     <>
-      <Hero posterPath={show.posterPath}>
+      <Hero posterPath={show.posterPath} backdropPath={show.backdropPath}>
         <header className="flex flex-col gap-6 p-6 sm:flex-row sm:items-end sm:p-10">
           <div className="w-32 shrink-0 sm:w-48">
             <Poster path={show.posterPath} alt={show.name} size="large" eager />
@@ -68,6 +70,7 @@ async function Show({ params, searchParams }: Pick<PageProps<"/tv/[showId]">, "p
                 </Chip>
               )}
               {seasonCount > 0 && <Chip>{seasonCount === 1 ? "1 season" : `${seasonCount} seasons`}</Chip>}
+              {show.status && <Chip>{show.status}</Chip>}
               {allWatched && <Chip>Caught up</Chip>}
             </div>
             <div className="max-w-md space-y-1.5">
@@ -96,6 +99,8 @@ async function Show({ params, searchParams }: Pick<PageProps<"/tv/[showId]">, "p
         </header>
       </Hero>
 
+      <About show={show} />
+
       {seasonCount === 0 ? (
         <p className="text-sm text-muted">No episodes released yet.</p>
       ) : (
@@ -117,8 +122,50 @@ async function Show({ params, searchParams }: Pick<PageProps<"/tv/[showId]">, "p
           {open && <Season show={show} season={open.season} episodes={open.episodes} />}
         </>
       )}
+
+      {/* Separate boundary: the cast may need a TMDB call first, on the first visit. */}
+      <Suspense fallback={<p className="text-sm text-muted">Loading cast…</p>}>
+        <Cast show={show} />
+      </Suspense>
     </>
   );
+}
+
+/** Overview, genres and creators: stored by every import and sync. */
+function About({ show }: { show: ShowDetail }) {
+  if (!show.overview && !show.tagline && show.genres.length === 0 && show.creators.length === 0) return null;
+  return (
+    <div className="space-y-4">
+      <SectionHeading>About {show.name}</SectionHeading>
+      {show.tagline && <p className="text-sm italic text-muted">{show.tagline}</p>}
+      {show.genres.length > 0 && (
+        <div className="flex flex-wrap gap-2">
+          {show.genres.map((genre) => (
+            <Chip key={genre}>{genre}</Chip>
+          ))}
+        </div>
+      )}
+      {show.overview && <p className="max-w-3xl text-sm leading-relaxed">{show.overview}</p>}
+      {show.creators.length > 0 && (
+        <dl className="grid max-w-3xl grid-cols-[auto_1fr] gap-x-4 text-sm">
+          <dt className="text-muted">Created by</dt>
+          <dd>{show.creators.join(", ")}</dd>
+        </dl>
+      )}
+    </div>
+  );
+}
+
+async function Cast({ show }: { show: ShowDetail }) {
+  let cast;
+  try {
+    cast = await ensureShowCast(getDb(), show);
+  } catch (error) {
+    return (
+      <p className="text-sm text-red-600 dark:text-red-400">Couldn&apos;t load the cast from TMDB: {(error as Error).message}</p>
+    );
+  }
+  return <CastList cast={cast} />;
 }
 
 function Bar({ value, total }: { value: number; total: number }) {

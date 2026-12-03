@@ -6,6 +6,7 @@ export type SearchResult = {
   title: string;
   year: number | null;
   posterPath: string | null;
+  backdropPath: string | null;
   rating: number | null;
 };
 
@@ -33,6 +34,7 @@ export async function searchMovies(query: string, options: Options = {}): Promis
       title: m.title,
       year: yearOf(m.release_date),
       posterPath: m.poster_path,
+      backdropPath: m.backdrop_path ?? null,
       rating: toRating(m.vote_average),
       date: m.release_date,
     })),
@@ -47,6 +49,7 @@ export async function searchTv(query: string, options: Options = {}): Promise<Se
       title: s.name,
       year: yearOf(s.first_air_date),
       posterPath: s.poster_path,
+      backdropPath: s.backdrop_path ?? null,
       rating: toRating(s.vote_average),
       date: s.first_air_date,
     })),
@@ -77,7 +80,14 @@ async function cachedSearch(
   return entry.results
     .filter((r) => isReleased(r.date, today))
     .slice(0, MAX_RESULTS)
-    .map(({ tmdbId, title, year, posterPath, rating }) => ({ tmdbId, title, year, posterPath, rating }));
+    .map(({ tmdbId, title, year, posterPath, backdropPath, rating }) => ({
+      tmdbId,
+      title,
+      year,
+      posterPath,
+      backdropPath,
+      rating,
+    }));
 }
 
 export function clearSearchCache(): void {

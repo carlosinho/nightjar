@@ -26,6 +26,11 @@ function fakeClient(seasonNumbers: number[]) {
     name: "Long Show",
     first_air_date: "1989-12-17",
     poster_path: "/p.jpg",
+    backdrop_path: "/wide.jpg",
+    overview: "A long show.",
+    tagline: "",
+    genres: [{ id: 1, name: "Animation" }],
+    created_by: [{ name: "Creator" }],
     status: "Returning Series",
     number_of_seasons: seasonNumbers.filter((n) => n > 0).length,
     seasons: [0, ...seasonNumbers].map((n) => ({ season_number: n, episode_count: 2, air_date: null })),
@@ -47,10 +52,17 @@ describe("importShow", () => {
     expect(getShow.mock.calls[0][1]).toHaveLength(20);
     expect(getSeasons).not.toHaveBeenCalled();
     expect(db.prepare("SELECT count(*) FROM episodes WHERE show_id = ?").pluck().get(id)).toBe(6);
-    expect(db.prepare("SELECT name, first_air_year, poster_path FROM shows").get()).toEqual({
+    expect(
+      db.prepare("SELECT name, first_air_year, poster_path, backdrop_path, overview, tagline, genres, creators FROM shows").get(),
+    ).toEqual({
       name: "Long Show",
       first_air_year: 1989,
       poster_path: "/p.jpg",
+      backdrop_path: "/wide.jpg",
+      overview: "A long show.",
+      tagline: null,
+      genres: '["Animation"]',
+      creators: '["Creator"]',
     });
   });
 

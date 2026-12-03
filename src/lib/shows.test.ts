@@ -7,6 +7,7 @@ import {
   getShowWatchlist,
   removeShowFromWatchlist,
   saveShow,
+  saveShowCast,
   setEpisodeWatched,
   setEpisodesWatched,
   watchlistShowTmdbIds,
@@ -14,6 +15,7 @@ import {
 } from "./shows";
 
 const TODAY = "2026-10-21";
+const noInfo = { rating: null, backdropPath: null, overview: null, tagline: null, genres: [], creators: [] };
 
 let db: Db;
 beforeEach(() => {
@@ -34,7 +36,7 @@ function episodes(season: number, count: number, firstAirDate = "2020-01-01"): E
 function addShow(tmdbId: number, name: string, eps: EpisodeInput[]) {
   const id = saveShow(
     db,
-    { tmdbId, name, firstAirYear: 2020, posterPath: null, tmdbStatus: "Returning Series", lastEpisodeTmdbId: null, rating: null },
+    { tmdbId, name, firstAirYear: 2020, posterPath: null, tmdbStatus: "Returning Series", lastEpisodeTmdbId: null, ...noInfo },
     eps,
   );
   addShowToWatchlist(db, USER, id);
@@ -64,6 +66,11 @@ describe("saveShow", () => {
         tmdbStatus: "Ended",
         lastEpisodeTmdbId: 9,
         rating: 8.1,
+        backdropPath: "/wide.jpg",
+        overview: "About it.",
+        tagline: null,
+        genres: ["Comedy"],
+        creators: ["Someone"],
       },
       [{ ...eps[3], number: 3, name: "Moved" }],
     );
@@ -187,6 +194,22 @@ describe("getShowDetail", () => {
       [1, [[1, false], [2, true]]],
       [2, [[1, false]]],
     ]);
+  });
+
+  it("includes the stored info, and no cast until it's been fetched", () => {
+    const id = addShow(1, "Show", episodes(1, 1));
+    db.prepare("UPDATE shows SET overview = 'About it.', genres = '[\"Drama\"]', creators = '[\"A\", \"B\"]'").run();
+
+    expect(getShowDetail(db, USER, id, TODAY)).toMatchObject({
+      status: "Returning Series",
+      overview: "About it.",
+      genres: ["Drama"],
+      creators: ["A", "B"],
+      cast: null,
+    });
+
+    saveShowCast(db, id, [{ name: "Actor", character: "Lead", profilePath: null }]);
+    expect(getShowDetail(db, USER, id, TODAY)?.cast).toEqual([{ name: "Actor", character: "Lead", profilePath: null }]);
   });
 
   it("returns null for shows not on the watchlist", () => {

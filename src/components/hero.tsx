@@ -1,23 +1,37 @@
 import Image from "next/image";
 import Link from "next/link";
 import type { ReactNode } from "react";
-import { posterUrl } from "@/lib/tmdb";
+import { backdropUrl, posterUrl } from "@/lib/tmdb";
 
 /** Class for a link styled like a large secondary button, for hero action rows. */
 export const heroLinkClass =
   "inline-flex items-center gap-1 rounded-lg border border-line bg-surface px-4 py-2 text-sm font-medium transition hover:bg-surface-muted";
 
 /**
- * Rounded banner with the poster enlarged and blurred behind `children`, under a
- * translucent surface layer so text stays readable in both themes.
+ * Rounded banner with the backdrop behind `children`, or the poster enlarged and
+ * blurred when there's no backdrop, under a translucent surface layer so text stays
+ * readable in both themes.
  */
-export function Hero({ posterPath, children }: { posterPath: string | null; children: ReactNode }) {
-  const url = posterUrl(posterPath, "w342");
+export function Hero({
+  posterPath,
+  backdropPath,
+  children,
+}: {
+  posterPath: string | null;
+  backdropPath: string | null;
+  children: ReactNode;
+}) {
+  const backdrop = backdropUrl(backdropPath);
+  const poster = posterUrl(posterPath, "w342");
   return (
     <div className="relative isolate overflow-hidden rounded-2xl border border-line bg-surface">
       <div aria-hidden="true" className="absolute inset-0 -z-10">
-        {url && <Image src={url} alt="" fill loading="eager" className="scale-125 object-cover opacity-70 blur-2xl" />}
-        <div className="absolute inset-0 bg-surface/75" />
+        {backdrop ? (
+          <Image src={backdrop} alt="" fill loading="eager" className="object-cover object-top" />
+        ) : (
+          poster && <Image src={poster} alt="" fill loading="eager" className="scale-125 object-cover opacity-70 blur-2xl" />
+        )}
+        <div className={`absolute inset-0 ${backdrop ? "bg-surface/70" : "bg-surface/75"}`} />
       </div>
       {children}
     </div>

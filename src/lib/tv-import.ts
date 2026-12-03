@@ -1,7 +1,7 @@
 import type { Db } from "./db";
 import { yearOf } from "./dates";
-import { saveShow, type EpisodeInput } from "./shows";
-import { MAX_APPENDED_SEASONS, tmdb, toRating, type TmdbClient, type TmdbSeason } from "./tmdb";
+import { saveShow, type EpisodeInput, type ShowInput } from "./shows";
+import { MAX_APPENDED_SEASONS, tmdb, toRating, type TmdbClient, type TmdbSeason, type TmdbShow } from "./tmdb";
 
 const FIRST_SEASONS = Array.from({ length: MAX_APPENDED_SEASONS }, (_, i) => i + 1);
 
@@ -19,19 +19,25 @@ export async function importShow(db: Db, tmdbId: number, client: TmdbClient = tm
     .filter((n) => n > 0 && !fetched.has(n));
   const seasons = [...show.appendedSeasons, ...(missing.length ? await client.getSeasons(tmdbId, missing) : [])];
 
-  return saveShow(
-    db,
-    {
-      tmdbId: show.id,
-      name: show.name,
-      firstAirYear: yearOf(show.first_air_date),
-      posterPath: show.poster_path,
-      tmdbStatus: show.status ?? null,
-      lastEpisodeTmdbId: show.last_episode_to_air?.id ?? null,
-      rating: toRating(show.vote_average),
-    },
-    seasons.flatMap(toEpisodes),
-  );
+  return saveShow(db, toShowInput(show), seasons.flatMap(toEpisodes));
+}
+
+/** Everything the show's details response gives us, for import and sync alike. */
+export function toShowInput(show: TmdbShow): ShowInput {
+  return {
+    tmdbId: show.id,
+    name: show.name,
+    firstAirYear: yearOf(show.first_air_date),
+    posterPath: show.poster_path,
+    tmdbStatus: show.status ?? null,
+    lastEpisodeTmdbId: show.last_episode_to_air?.id ?? null,
+    rating: toRating(show.vote_average),
+    backdropPath: show.backdrop_path ?? null,
+    overview: show.overview || null,
+    tagline: show.tagline || null,
+    genres: (show.genres ?? []).map((g) => g.name),
+    creators: (show.created_by ?? []).map((c) => c.name),
+  };
 }
 
 export function toEpisodes(season: TmdbSeason): EpisodeInput[] {

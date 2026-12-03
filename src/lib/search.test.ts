@@ -3,7 +3,7 @@ import { clearSearchCache, normaliseQuery, searchMovies, searchTv } from "./sear
 import type { TmdbClient } from "./tmdb";
 
 const movieResults = [
-  { id: 1, title: "Street Fighter", release_date: "2026-10-16", poster_path: "/a.jpg", vote_average: 6.4 },
+  { id: 1, title: "Street Fighter", release_date: "2026-10-16", poster_path: "/a.jpg", backdrop_path: "/a-wide.jpg", vote_average: 6.4 },
   { id: 2, title: "Street Fighter", release_date: "1994-12-23", poster_path: "/b.jpg", vote_average: 0 },
   { id: 3, title: "Street Fighter 7", release_date: "2028-01-01", poster_path: null },
   { id: 4, title: "Street Fighter: Undated", release_date: "", poster_path: null },
@@ -29,8 +29,8 @@ describe("searchMovies", () => {
     const results = await searchMovies("street fighter", { client, today: "2026-10-21" });
 
     expect(results).toEqual([
-      { tmdbId: 1, title: "Street Fighter", year: 2026, posterPath: "/a.jpg", rating: 6.4 },
-      { tmdbId: 2, title: "Street Fighter", year: 1994, posterPath: "/b.jpg", rating: null },
+      { tmdbId: 1, title: "Street Fighter", year: 2026, posterPath: "/a.jpg", backdropPath: "/a-wide.jpg", rating: 6.4 },
+      { tmdbId: 2, title: "Street Fighter", year: 1994, posterPath: "/b.jpg", backdropPath: null, rating: null },
     ]);
   });
 
@@ -93,7 +93,7 @@ describe("searchTv", () => {
 
     const results = await searchTv("severance", { client, today: "2026-10-21" });
 
-    expect(results).toEqual([{ tmdbId: 10, title: "Severance", year: 2022, posterPath: "/s.jpg", rating: 8.4 }]);
+    expect(results).toEqual([{ tmdbId: 10, title: "Severance", year: 2022, posterPath: "/s.jpg", backdropPath: null, rating: 8.4 }]);
     expect(api).toHaveBeenCalledWith("severance");
   });
 

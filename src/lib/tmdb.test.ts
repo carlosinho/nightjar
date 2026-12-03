@@ -1,5 +1,14 @@
 import { describe, expect, it, vi } from "vitest";
-import { createTmdbClient, posterUrl, TmdbError, tmdbEpisodeUrl, tmdbMovieUrl, tmdbShowUrl } from "./tmdb";
+import {
+  backdropUrl,
+  createTmdbClient,
+  posterUrl,
+  profileUrl,
+  TmdbError,
+  tmdbEpisodeUrl,
+  tmdbMovieUrl,
+  tmdbShowUrl,
+} from "./tmdb";
 
 function jsonResponse(body: unknown, status = 200, headers: Record<string, string> = {}) {
   return new Response(JSON.stringify(body), { status, headers });
@@ -115,6 +124,15 @@ describe("tmdb client", () => {
     expect(movie.title).toBe("The Matrix");
   });
 
+  it("fetches a show's cast across all seasons in one request", async () => {
+    const { client, fetch, calledUrl } = clientWith(jsonResponse({ id: 9, cast: [] }));
+
+    await client.getShowCredits(9);
+
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(calledUrl().pathname).toBe("/3/tv/9/aggregate_credits");
+  });
+
   it("refuses to append more than 20 seasons in one request", async () => {
     const { client, fetch } = clientWith();
 
@@ -128,6 +146,9 @@ describe("posterUrl", () => {
     expect(posterUrl("/abc.jpg")).toBe("https://image.tmdb.org/t/p/w342/abc.jpg");
     expect(posterUrl("/abc.jpg", "w92")).toBe("https://image.tmdb.org/t/p/w92/abc.jpg");
     expect(posterUrl(null)).toBeNull();
+    expect(backdropUrl("/wide.jpg")).toBe("https://image.tmdb.org/t/p/w1280/wide.jpg");
+    expect(profileUrl("/face.jpg")).toBe("https://image.tmdb.org/t/p/w185/face.jpg");
+    expect(backdropUrl(null)).toBeNull();
   });
 });
 

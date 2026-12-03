@@ -1,6 +1,7 @@
 import { notFound } from "next/navigation";
 import { connection } from "next/server";
-import { Suspense } from "react";
+import { Fragment, Suspense } from "react";
+import { CastList } from "@/components/cast-list";
 import { Chip } from "@/components/chip";
 import { Breadcrumb, Hero, heroLinkClass } from "@/components/hero";
 import { Rating } from "@/components/media-list";
@@ -33,7 +34,7 @@ async function Movie({ params }: Pick<PageProps<"/movies/[movieId]">, "params">)
 
   return (
     <>
-      <Hero posterPath={movie.posterPath}>
+      <Hero posterPath={movie.posterPath} backdropPath={movie.backdropPath}>
         <header className="flex flex-col gap-6 p-6 sm:flex-row sm:items-end sm:p-10">
           <div className="w-32 shrink-0 sm:w-48">
             <Poster path={movie.posterPath} alt={movie.title} size="large" eager />
@@ -97,15 +98,24 @@ async function Details({ movie }: { movie: MovieDetail }) {
     );
   }
 
-  const facts = [details.runtime && formatRuntime(details.runtime), ...details.genres].filter((fact): fact is string => !!fact);
-  if (!details.overview && facts.length === 0 && details.cast.length === 0) {
+  const facts = [
+    details.runtime && formatRuntime(details.runtime),
+    details.originalLanguage && languageName(details.originalLanguage),
+    ...details.genres,
+  ].filter((fact): fact is string => !!fact);
+  const credits = [
+    { label: details.directors.length > 1 ? "Directors" : "Director", names: details.directors },
+    { label: details.writers.length > 1 ? "Writers" : "Writer", names: details.writers },
+  ].filter((credit) => credit.names.length > 0);
+  if (!details.overview && !details.tagline && facts.length === 0 && credits.length === 0 && details.cast.length === 0) {
     return <p className="text-sm text-muted">TMDB has no details for this movie.</p>;
   }
   return (
     <div className="space-y-10">
-      {(facts.length > 0 || details.overview) && (
+      {(facts.length > 0 || details.overview || details.tagline || credits.length > 0) && (
         <div className="space-y-4">
           <SectionHeading>About {movie.title}</SectionHeading>
+          {details.tagline && <p className="text-sm italic text-muted">{details.tagline}</p>}
           {facts.length > 0 && (
             <div className="flex flex-wrap gap-2">
               {facts.map((fact) => (
@@ -114,35 +124,28 @@ async function Details({ movie }: { movie: MovieDetail }) {
             </div>
           )}
           {details.overview && <p className="max-w-3xl text-sm leading-relaxed">{details.overview}</p>}
+          {credits.length > 0 && (
+            <dl className="grid max-w-3xl grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
+              {credits.map((credit) => (
+                <Fragment key={credit.label}>
+                  <dt className="text-muted">{credit.label}</dt>
+                  <dd>{credit.names.join(", ")}</dd>
+                </Fragment>
+              ))}
+            </dl>
+          )}
         </div>
       )}
-      {details.cast.length > 0 && (
-        <div className="space-y-4">
-          <SectionHeading>Cast</SectionHeading>
-          <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-5">
-            {details.cast.map((member, index) => (
-              <li key={index} className="flex items-center gap-3 rounded-xl border border-line bg-surface p-3">
-                <span
-                  aria-hidden="true"
-                  className="flex size-10 shrink-0 items-center justify-center rounded-full bg-surface-muted text-xs font-semibold text-muted"
-                >
-                  {initials(member.name)}
-                </span>
-                <div className="min-w-0">
-                  <p className="truncate text-sm font-medium">{member.name}</p>
-                  {member.character && <p className="truncate text-xs text-muted">{member.character}</p>}
-                </div>
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
+      <CastList cast={details.cast} />
     </div>
   );
 }
 
-/** "Robert Downey Jr." → "RJ": first and last word. */
-function initials(name: string) {
-  const words = name.split(/\s+/).filter(Boolean);
-  return [words[0], words.length > 1 ? words.at(-1) : undefined].map((word) => word?.[0] ?? "").join("").toUpperCase();
+/** "en" → "English"; the code itself if the runtime doesn't know it. */
+function languageName(code: string) {
+  try {
+    return new Intl.DisplayNames(["en"], { type: "language" }).of(code) ?? code;
+  } catch {
+    return code;
+  }
 }

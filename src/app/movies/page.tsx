@@ -58,6 +58,7 @@ async function SearchResults({ query }: { query: string }) {
           title: movie.title,
           releaseYear: movie.year,
           posterPath: movie.posterPath,
+          backdropPath: movie.backdropPath,
           rating: movie.rating,
         })
       }

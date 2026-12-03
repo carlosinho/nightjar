@@ -94,4 +94,25 @@ export const migrations: string[] = [
   UPDATE movies SET details_fetched_at = NULL;
   DELETE FROM app_state WHERE key = 'last_sync_at';
   `,
+  // Backdrops and richer details. Shows get everything but the cast from every import
+  // and sync (no extra call); the cast is fetched the first time the show's page is
+  // opened, and cast_fetched_at stays NULL until then. Movies get the rest from their
+  // details fetch. As in migration 3, the next sync (at startup) refetches everything once.
+  `
+  ALTER TABLE shows ADD COLUMN backdrop_path TEXT;
+  ALTER TABLE shows ADD COLUMN overview TEXT;
+  ALTER TABLE shows ADD COLUMN tagline TEXT;
+  ALTER TABLE shows ADD COLUMN genres TEXT;            -- JSON array of names
+  ALTER TABLE shows ADD COLUMN creators TEXT;          -- JSON array of names
+  ALTER TABLE shows ADD COLUMN cast_members TEXT;      -- JSON array of {name, character, profilePath}, most episodes first
+  ALTER TABLE shows ADD COLUMN cast_fetched_at TEXT;
+  ALTER TABLE movies ADD COLUMN backdrop_path TEXT;
+  ALTER TABLE movies ADD COLUMN tagline TEXT;
+  ALTER TABLE movies ADD COLUMN original_language TEXT; -- ISO 639-1 code, e.g. "en"
+  ALTER TABLE movies ADD COLUMN directors TEXT;         -- JSON array of names
+  ALTER TABLE movies ADD COLUMN writers TEXT;           -- JSON array of names
+  UPDATE shows SET synced_at = NULL;
+  UPDATE movies SET details_fetched_at = NULL;
+  DELETE FROM app_state WHERE key = 'last_sync_at';
+  `,
 ];

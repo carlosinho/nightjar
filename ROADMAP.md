@@ -26,10 +26,10 @@ Working roadmap and to-do list for Nightjar. For what the app does see [README.m
 - [x] **Next.js 16.4.2 → 16.4.6** - Dependency bump, `next` and `eslint-config-next`.
 
 ### v0.2.0 — Working MVP
-- [ ] **Improve main UI** - layout ideas from MovieDeck (styling only; its streaming, recommendations, trending and trailers stay out as non-goals; TMDB's rating is used only to order the Top 5 and as a label).
+- [x] **Improve main UI** - layout ideas from MovieDeck (styling only; its streaming, recommendations, trending and trailers stay out as non-goals; TMDB's rating is used only to order the Top 5 and as a label).
   - [x] **Phase A: UI only** - colour tokens (neutral zinc palette, no gradients) in both themes, wider layout, chips, poster cards with Next badge and progress bar, hero headers with a blurred poster background and breadcrumbs on movie and show pages, season cards, cast cards.
   - [x] **Phase A fixes** - gradients removed, show cards lose their **Watched S2E04** button (episodes are marked on the show page), grids back on the dashboard. The dashboard banner now features a random To watch item with its stored details and no quick-mark button. New numbered **Top 5** row by TMDB rating on the dashboard (shows and movies mixed), `/tv` and `/movies`; ratings on every card and page header. Migration 3 adds `rating`; existing shows and movies are backfilled by a sync at the next startup (1 call each, once).
-  - [ ] **Phase B: richer data** - backdrops (movie from search result, show from import/sync, 0 extra calls), cast photos, director/writers from the credits already fetched, tagline/status/language (migration 4 makes each movie refetch its details once), show details and cast fetched on the first show-page visit (1 call per show). The home banner then shows the backdrop, and an overview for shows too.
+  - [x] **Phase B: richer data** - migration 4. Backdrops behind the home, movie and show headers (movies from the search result and details fetch, shows from import/sync; 0 extra calls). Movies: tagline, original language, directors and writers from the details call already made, cast photos. Shows: overview, tagline, genres, creators and status from import/sync (0 extra calls); cast with photos from `aggregate_credits` on the first show-page visit (1 call per show). The daily sync now fetches details for every movie that doesn't have them (1 call per movie, once), instead of waiting for its page to be opened. Existing rows are backfilled by a sync at the next startup.
 - [ ] Clean up after migrations.
 
 ### Backlog / Future
@@ -55,7 +55,7 @@ Deliberate non-goals (don't add without revisiting the project's purpose): calen
 - A process killed mid-sync leaves `sync_lock` behind, blocking syncs for up to 1 hour until it's treated as stale.
 - A show that always fails (e.g. deleted on TMDB, 404) is retried and logged every day.
 - `shows.last_episode_tmdb_id` is written on every import/sync but never read.
-- Movie details are fetched once and never refreshed; `TMDB_LANGUAGE` changes don't rewrite stored data. Movie ratings are likewise only refreshed when a movie is re-added from search; show ratings refresh with each sync, so ended shows only every 30 days.
+- Movie details and show casts are fetched once and never refreshed; `TMDB_LANGUAGE` changes don't rewrite stored data. Movie ratings are likewise only refreshed when a movie is re-added from search; show ratings refresh with each sync, so ended shows only every 30 days.
 - Two simultaneous first visits to a movie page can both fetch details (both write the same data).
 - A movie with no release date on TMDB can't be found by search.
 

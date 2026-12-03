@@ -18,7 +18,7 @@ Explicitly out of scope: calendars, "new since you last looked" views, where-to-
 ### Dashboard (`/`)
 
 - Everything still to watch in one place: a banner, a **Top 5** row, then TV shows, then movies, each grid in the same order as on its panel. Watched items stay on the panels.
-- The banner features a random show or movie from your To watch list, different on every visit, with its stored details: year, TMDB rating, seasons and progress for shows, running time, genres and overview for movies (once fetched). It links to the item's page and to TMDB. Home never calls TMDB itself.
+- The banner features a random show or movie from your To watch list, different on every visit, over its backdrop, with its stored details: year, TMDB rating and overview, plus seasons and progress for shows, or running time and genres for movies (once fetched). It links to the item's page and to TMDB. Home never calls TMDB itself.
 - **Top 5** is a horizontally scrolling, numbered row of the five highest-rated things to watch by TMDB user rating, shows and movies mixed. Shows count only if they have a released episode left to watch, and unrated titles are left out. The row is hidden when nothing qualifies.
 - Every card shows `SERIES · 2008` or `MOVIE · 1994` and the TMDB rating (`★ 8.4`).
 - Movie cards keep their **Watched** checkbox; episodes are marked on the show page. Searching and removing happen on the panels, which the section headings link to.
@@ -37,9 +37,9 @@ Explicitly out of scope: calendars, "new since you last looked" views, where-to-
 
 ### Movie page (`/movies/[movieId]`)
 
-- Header with the poster, the TMDB rating, a **Mark watched** button (it reads **✓ Watched** once watched; click again to unmark), a **TMDB ↗** link to the movie on TMDB, and a trash-can button that removes the movie after a confirmation (keeping history) and returns you to `/movies`.
-- Below it: genres and running time, the overview, and the top 10 billed cast members with their characters.
-- The details are fetched from TMDB the first time you open the page (one call) and stored, so later visits work offline. If that first fetch fails, the page says so and tries again next time.
+- Header with the movie's backdrop behind it, the poster, the TMDB rating, a **Mark watched** button (it reads **✓ Watched** once watched; click again to unmark), a **TMDB ↗** link to the movie on TMDB, and a trash-can button that removes the movie after a confirmation (keeping history) and returns you to `/movies`.
+- Below it: the tagline, running time, original language and genres, the overview, the director(s) and writers, and the top 10 billed cast members with their photos and characters.
+- The details are fetched from TMDB once (one call) and stored: by the daily sync after you add the movie, or when you first open the page if that comes sooner. Later visits work offline. If a fetch on opening fails, the page says so and tries again next time.
 
 ### TV shows (`/tv`)
 
@@ -56,7 +56,8 @@ Explicitly out of scope: calendars, "new since you last looked" views, where-to-
 
 ### Show page (`/tv/[showId]`)
 
-- Header with the poster, the TMDB rating, a **TMDB ↗** link to the show on TMDB, progress, **Mark all watched / unwatched**, and a trash-can button that removes the show after a confirmation (keeping history) and returns you to `/tv`.
+- Header with the show's backdrop behind it, the poster, the TMDB rating, its TMDB status (e.g. *Returning Series*, *Ended*), a **TMDB ↗** link to the show on TMDB, progress, **Mark all watched / unwatched**, and a trash-can button that removes the show after a confirmation (keeping history) and returns you to `/tv`.
+- **About**: tagline, genres, overview and creators, refreshed whenever the show is synced (no extra TMDB call).
 - One season is expanded at a time:
   - By default it's the season with your next unwatched episode, or the latest season if you're caught up.
   - Every season has a card with its watched count, year and progress; clicking one opens that season below the cards (`?season=N`).
@@ -67,6 +68,7 @@ Explicitly out of scope: calendars, "new since you last looked" views, where-to-
   - **Up to here**, which marks every released episode up to and including that one, across earlier seasons too (shown on hover or keyboard focus)
   - **Mark season watched / unwatched**
 - Titles of unwatched episodes are blurred until hovered, to avoid spoilers.
+- **Cast** at the bottom: the 10 actors with the most episodes, with photos and the character each played most. It's fetched from TMDB the first time you open the show's page (one call) and stored; if that fails, the page says so and tries again next time.
 
 ### Daily new-episode check
 
@@ -154,16 +156,16 @@ There is no REST or JSON API and there are no route handlers. Pages are server-r
 | --- | --- | --- |
 | `/` | Dashboard: a random pick, Top 5, then TV shows and movies still to watch | none |
 | `/tv` | TV watchlist and TV search | `q`: search text |
-| `/tv/[showId]` | One show's episodes. `showId` is Nightjar's internal show id, not the TMDB id. Unknown or removed shows render the not-found page. | `season`: which season to expand |
+| `/tv/[showId]` | One show's details and episodes. `showId` is Nightjar's internal show id, not the TMDB id. Unknown or removed shows render the not-found page. The first visit makes 1 TMDB call, for the cast. | `season`: which season to expand |
 | `/movies` | Movie watchlist and movie search | `q`: search text |
-| `/movies/[movieId]` | One movie's details. `movieId` is Nightjar's internal movie id. Unknown or removed movies render the not-found page. The first visit makes 1 TMDB call. | none |
+| `/movies/[movieId]` | One movie's details. `movieId` is Nightjar's internal movie id. Unknown or removed movies render the not-found page. The first visit makes 1 TMDB call if the sync hasn't fetched the details yet. | none |
 
 | Server Action | File | TMDB calls |
 | --- | --- | --- |
 | `addMovie`, `removeMovie`, `markMovieWatched` | `src/app/movies/actions.ts` | 0 |
 | `addShow` | `src/app/tv/actions.ts` | 1 for shows with up to 20 seasons, plus 1 per further 20 |
 | `removeShow`, `markEpisode`, `markUpTo`, `markSeason`, `markShow` | `src/app/tv/actions.ts` | 0 |
-| `syncNow` (the **Check now** button) | `src/app/tv/actions.ts` | about 1 per show being checked, plus 1 per movie still missing a rating (once each) |
+| `syncNow` (the **Check now** button) | `src/app/tv/actions.ts` | about 1 per show being checked, plus 1 per movie whose details haven't been fetched yet (once each) |
 
 Arguments and behaviour are documented in [ARCHITECTURE.md](ARCHITECTURE.md#routes-and-server-actions).
 
@@ -184,7 +186,7 @@ src/
     tv/page.tsx             TV search + watchlist + "Check now"
     tv/[showId]/page.tsx    show page with the episode checklist
     tv/actions.ts           TV Server Actions
-  components/               nav tabs, theme toggle, poster, show and movie grids, Top 5 row, hero banner and breadcrumb (also used for the home banner), section heading, chip, debounced search box, search results, submit button, watched checkbox, remove button with confirmation dialog
+  components/               nav tabs, theme toggle, poster, show and movie grids, Top 5 row, hero banner with backdrop and breadcrumb (also used for the home banner), cast list, section heading, chip, debounced search box, search results, submit button, watched checkbox, remove button with confirmation dialog
   lib/
     db.ts, schema.ts        SQLite connection and append-only migrations
     tmdb.ts                 TMDB client
@@ -192,6 +194,8 @@ src/
     movies.ts, shows.ts     watchlist and watched-state queries
     tv-import.ts            downloads a show with all its episodes
     movie-details.ts        fetches a movie's page details once
+    show-details.ts         fetches a show's cast once
+    ratings.ts              Top 5 selection and rating formatting
     sync.ts, scheduler.ts   daily new-episode check
     dates.ts, validate.ts   date helpers, Server Action argument checks
     *.test.ts               Vitest tests

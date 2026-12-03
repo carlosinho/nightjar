@@ -13,6 +13,7 @@ export type TmdbMovieResult = {
   title: string;
   release_date?: string;
   poster_path: string | null;
+  backdrop_path?: string | null;
   vote_average?: number;
 };
 
@@ -21,6 +22,7 @@ export type TmdbTvResult = {
   name: string;
   first_air_date?: string;
   poster_path: string | null;
+  backdrop_path?: string | null;
   vote_average?: number;
 };
 
@@ -42,6 +44,11 @@ export type TmdbShow = {
   name: string;
   first_air_date: string | null;
   poster_path: string | null;
+  backdrop_path?: string | null;
+  overview?: string | null;
+  tagline?: string | null;
+  genres?: { id: number; name: string }[];
+  created_by?: { name: string }[];
   status: string;
   vote_average?: number;
   number_of_seasons: number;
@@ -53,6 +60,13 @@ export type TmdbCastMember = {
   name: string;
   character: string | null;
   order: number;
+  profile_path?: string | null;
+};
+
+export type TmdbCrewMember = {
+  name: string;
+  job: string;
+  department: string;
 };
 
 /** Movie details with credits appended. */
@@ -60,10 +74,24 @@ export type TmdbMovie = {
   id: number;
   title: string;
   overview: string | null;
+  tagline?: string | null;
   runtime: number | null;
+  original_language?: string;
   genres: { id: number; name: string }[];
+  backdrop_path?: string | null;
   vote_average?: number;
-  credits: { cast: TmdbCastMember[] };
+  credits: { cast: TmdbCastMember[]; crew?: TmdbCrewMember[] };
+};
+
+/** A show's cast across all its seasons (`/tv/{id}/aggregate_credits`). */
+export type TmdbShowCredits = {
+  cast: {
+    name: string;
+    order: number;
+    profile_path?: string | null;
+    total_episode_count: number;
+    roles: { character: string; episode_count: number }[];
+  }[];
 };
 
 /** Show details plus any seasons appended to the same request. */
@@ -153,6 +181,11 @@ export function createTmdbClient(options: ClientOptions = {}) {
     return get<TmdbMovie>(`/movie/${tmdbId}`, { append_to_response: "credits" });
   }
 
+  /** The whole run's cast, not just the latest season's; one request. */
+  async function getShowCredits(tmdbId: number): Promise<TmdbShowCredits> {
+    return get<TmdbShowCredits>(`/tv/${tmdbId}/aggregate_credits`);
+  }
+
   async function searchMovies(query: string): Promise<TmdbMovieResult[]> {
     const data = await get<Paged<TmdbMovieResult>>("/search/movie", { query, include_adult: "false" });
     return data.results;
@@ -163,7 +196,7 @@ export function createTmdbClient(options: ClientOptions = {}) {
     return data.results;
   }
 
-  return { searchMovies, searchTv, getShow, getSeasons, getMovie };
+  return { searchMovies, searchTv, getShow, getSeasons, getMovie, getShowCredits };
 }
 
 export type TmdbClient = ReturnType<typeof createTmdbClient>;
@@ -176,6 +209,16 @@ export function toRating(voteAverage: number | undefined): number | null {
 }
 
 export function posterUrl(path: string | null, size: "w92" | "w185" | "w342" | "w500" = "w342") {
+  return path ? `${IMAGE_BASE}/${size}${path}` : null;
+}
+
+/** Wide "cover" image for page headers. */
+export function backdropUrl(path: string | null, size: "w780" | "w1280" = "w1280") {
+  return path ? `${IMAGE_BASE}/${size}${path}` : null;
+}
+
+/** Cast member photo. */
+export function profileUrl(path: string | null, size: "w185" = "w185") {
   return path ? `${IMAGE_BASE}/${size}${path}` : null;
 }
 

@@ -1,10 +1,9 @@
 import type { Db } from "./db";
-import { yearOf } from "./dates";
 import { fetchMovieDetails } from "./movie-details";
 import { moviesToFetch } from "./movies";
 import { saveShow } from "./shows";
-import { tmdb, toRating, type TmdbClient } from "./tmdb";
-import { importShow, toEpisodes } from "./tv-import";
+import { tmdb, type TmdbClient } from "./tmdb";
+import { importShow, toEpisodes, toShowInput } from "./tv-import";
 
 export const SYNC_INTERVAL_MS = 24 * 60 * 60 * 1000;
 /** Ended or canceled shows are re-checked this often, in case they're revived. */
@@ -15,7 +14,7 @@ const LOCK_TIMEOUT_MS = 60 * 60 * 1000;
 const LAST_SYNC_KEY = "last_sync_at";
 const LOCK_KEY = "sync_lock";
 
-/** `movies` counts movies whose details and rating were fetched (see moviesToFetch). */
+/** `movies` counts movies whose details were fetched (see moviesToFetch). */
 export type SyncResult = { checked: number; movies: number; failed: number; newEpisodes: number };
 
 /**
@@ -38,19 +37,7 @@ export async function syncShow(db: Db, tmdbId: number, client: TmdbClient = tmdb
   const newer = show.seasons.map((s) => s.season_number).filter((n) => n > latest && !fetched.has(n));
   const seasons = [...show.appendedSeasons, ...(newer.length ? await client.getSeasons(tmdbId, newer) : [])];
 
-  saveShow(
-    db,
-    {
-      tmdbId: show.id,
-      name: show.name,
-      firstAirYear: yearOf(show.first_air_date),
-      posterPath: show.poster_path,
-      tmdbStatus: show.status ?? null,
-      lastEpisodeTmdbId: show.last_episode_to_air?.id ?? null,
-      rating: toRating(show.vote_average),
-    },
-    seasons.flatMap(toEpisodes),
-  );
+  saveShow(db, toShowInput(show), seasons.flatMap(toEpisodes));
 }
 
 /** Watchlisted shows that may still get episodes, plus finished ones due a recheck. */
@@ -69,8 +56,8 @@ export function showsToSync(db: Db): number[] {
 }
 
 /**
- * Syncs every show that needs it, one at a time, then fetches any movies still
- * missing a rating. Returns null if another run holds the lock. The run is recorded
+ * Syncs every show that needs it, one at a time, then fetches details for any
+ * movies that don't have them yet. Returns null if another run holds the lock. The run is recorded
  * as done unless every fetch failed (e.g. offline), so a failed day is retried at
  * the next check.
  */
