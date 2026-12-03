@@ -380,15 +380,8 @@ Nightjar is sized for one person and one machine, and the constraints are delibe
 - **The logo is served as-is.** `app/icon.png` is both the favicon (Next's `icon` file convention) and the header image, and with `images.unoptimized` on, browsers download the file at its full size. Keep it small.
 - **Unused on purpose:** `shows.last_episode_tmdb_id` is written but never read (see [shows](#shows)). `posterUrl` accepts `w185`/`w500`, but only `w92` and `w342` are used.
 
-## Not implemented
-
-Nothing below exists in the code. These are recorded ideas, not commitments:
-
-- **CSV import** of history from other trackers (agreed and deferred).
-- **Authentication and multiple users.** The `users` table and `user_id` columns are there, but actions and pages hard-code user 1 and the sync is global.
-- **Rewatch tracking.** `watch_events` can hold several events per item, but the UI and write paths keep at most one.
-- **An inline error when adding a show fails**, instead of the route error boundary.
-- **Periodically refreshing older seasons** in the sync, or using `last_episode_tmdb_id` for anything.
-- **A touch-accessible "Up to here".**
+## Non-goals
 
 Deliberate non-goals, which shouldn't be added without revisiting the project's purpose: calendar views, "new since you last looked", unreleased or upcoming titles, where-to-stream data, ratings, reviews, recommendations and social features.
+
+Planned work, backlog ideas and known issues are tracked in [ROADMAP.md](ROADMAP.md).

@@ -1,0 +1,81 @@
+# Development
+
+Working roadmap and to-do list for Nightjar. For what the app does see [README.md](README.md); for how it works see [ARCHITECTURE.md](ARCHITECTURE.md).
+
+## Roadmap
+
+### v0.1.0 — Proof of concept
+- [x] **Stack and storage** - Next.js 16.4 (App Router, Cache Components), React 19, Tailwind 4. SQLite via `better-sqlite3`, raw SQL, WAL, append-only migrations in `lib/schema.ts`.
+- [x] **Multi-user-shaped schema** - `users` table seeded with user 1; every user-owned row carries `user_id`. App always uses `DEFAULT_USER_ID = 1`; no auth.
+- [x] **TMDB client** - `lib/tmdb.ts`: v4 Bearer token, `TMDB_LANGUAGE`, 429 retry with `Retry-After`, 20-season append limit enforced. `npm run spike` verifies the TMDB behaviour relied on.
+- [x] **Search** - Movies and TV, `?q=` in URL, 400 ms debounce, 2-char minimum, 1 h in-memory cache. Released-only, max 10, shown as `Title (Year)` with **Added** badges.
+- [x] **Movie watchlist** (`/movies`) - Add straight from search result (0 TMDB calls). Poster grid split into To watch / Watched, with **Watched** checkbox.
+- [x] **TV show import** - `importShow`: 1 call for ≤20 seasons via speculative `season/1..20` append, follow-ups for the rest. Specials skipped; episodes keyed by TMDB id.
+- [x] **TV watchlist** (`/tv`) - Status derived from episodes and `watch_events`, never stored. Progress bar, next episode, one-click **Watched S2E04**, ordered by most recent activity.
+- [x] **Show page** (`/tv/[showId]`) - One season expanded (`?season=N`), episode checkboxes, **Up to here**, mark season/show watched, spoiler-blurred unwatched titles.
+- [x] **Daily new-episode sync** - Hourly scheduler from `instrumentation.ts`, runs when 24 h are due and at startup. ~1 call per running show, DB lock, ended shows every 30 days, **Check now**.
+- [x] **Remove with history kept** - Removing deletes only the watchlist row; re-adding restores progress. Trash button opens a native `<dialog>` confirmation (`RemoveButton`).
+- [x] **Dashboard** (`/`) - All to-watch shows, then movies, using the shared `ShowGrid` / `MovieGrid` with their quick actions.
+- [x] **Logo and header** - `app/icon.png` as favicon and header logo; name and logo link to `/`; TV shows / Movies tabs; TMDB attribution footer.
+- [x] **Dark theme** - `.dark` class on `<html>`, set pre-paint by an inline script from `localStorage` or OS preference. Sun/moon `ThemeToggle` in header.
+- [x] **Movie page** (`/movies/[movieId]`) - Overview, genres, runtime, top 10 cast. Fetched once on first visit (1 call, migration 2), then served from SQLite; inline error on failure.
+- [x] **Links to TMDB** - **TMDB ↗** on movie and show page headers, link icon per episode row; open in a new tab.
+- [x] **Hardening** - Every Server Action validates arguments (`lib/validate.ts`); bound SQL parameters; token server-only; `npm run dev`/`start` bind to `127.0.0.1`.
+- [x] **Error and not-found pages** - `error.tsx` boundary with **Try again**; not-found page for unknown or removed show/movie ids.
+- [x] **Tests** - 69 Vitest tests in 9 files, in-memory SQLite and fake TMDB client, no network needed.
+- [x] **Next.js 16.4.2 → 16.4.6** - Dependency bump, `next` and `eslint-config-next`.
+
+### v0.2.0 — Working MVP
+- [ ] Improve main UI
+- [ ] TBA
+
+### Backlog / Future
+Recorded ideas, not commitments (previously "Not implemented" in ARCHITECTURE.md):
+
+- [ ] **CSV import** of watch history from other trackers - agreed and deferred.
+- [ ] **Authentication and multiple users** - `users` table and `user_id` columns exist, but actions and pages hard-code user 1, and `showsToSync` / `last_sync_at` are global.
+- [ ] **Rewatch tracking** - `watch_events` can hold several events per item, but the UI and write paths keep at most one (`WHERE NOT EXISTS` guards).
+- [ ] **Inline error when adding a show fails**, instead of falling through to the route error boundary.
+- [ ] **Periodically refresh older seasons** in the sync, or use `shows.last_episode_tmdb_id` for anything.
+- [ ] **Touch-accessible "Up to here"** - currently hover/keyboard-focus only.
+
+Deliberate non-goals (don't add without revisiting the project's purpose): calendar views, "new since you last looked", unreleased or upcoming titles, where-to-stream data, ratings, reviews, recommendations, social features.
+
+## Known Issues / Tech Debt
+
+**Sync and data accuracy**
+- Daily sync only fetches the latest stored season and the next one, so corrections to older seasons are missed. Workaround: remove and re-add the show.
+- Sync works from `max(season)`; a new season numbered *lower* than the highest stored one (unusual numbering like `2024`) would be missed.
+- Sync never deletes episodes, so totals can drift above TMDB's when TMDB reorganises a show (intentional: watch history over accuracy).
+- Episode TMDB links are built from stored season/number and can point at the wrong episode if TMDB renumbers before the next sync.
+- `[sync] … new episodes` counts newly *listed* episodes (including future-dated), not newly released ones.
+- A process killed mid-sync leaves `sync_lock` behind, blocking syncs for up to 1 hour until it's treated as stale.
+- A show that always fails (e.g. deleted on TMDB, 404) is retried and logged every day.
+- `shows.last_episode_tmdb_id` is written on every import/sync but never read.
+- Movie details are fetched once and never refreshed; `TMDB_LANGUAGE` changes don't rewrite stored data.
+- Two simultaneous first visits to a movie page can both fetch details (both write the same data).
+- A movie with no release date on TMDB can't be found by search.
+
+**Deferred intentionally**
+- `addMovie` trusts title/year/poster from the bound form instead of re-fetching, so a crafted request could store wrong values. Accepted: makes adding free, values are shape-checked, single-user local tool.
+- Single process, single SQLite file; search cache is per process and lost on restart. Not suitable for serverless.
+- "Check now" runs the sync sequentially and blocks its button until the whole run finishes.
+
+**UI**
+- `addShow` failures land on `app/error.tsx` (message hidden in production builds); the error page hasn't been exercised in a browser.
+- Not-found pages for `/tv/[showId]` and `/movies/[movieId]` return HTTP 200 (`notFound()` runs after streaming starts).
+- Removing a show is only possible from its show page, not from the list card.
+- Search box once didn't respond on the very first `next dev` run; not reproduced.
+
+**Tooling and dependencies**
+- Pins forced by Node 22.11: `better-sqlite3@^12` (v13 segfaults), `vitest@^4` (v5 needs Node ≥ 22.12), `vitest.config.mts`. Revisit after upgrading Node.
+- npm 11.4.2 crashed when adding Vitest; installed with `--legacy-peer-deps`. Plain `npm install` from the lockfile works.
+- `app/icon.png` is served at full size (`images.unoptimized`); keep it small.
+
+**Test coverage gaps**
+- No automated tests for React components/pages, Server Action wrappers, the scheduler, `instrumentation.ts` or `error.tsx`. No end-to-end suite.
+- Not yet clicked by hand: the dashboard's mark buttons, and confirming a removal through the dialog anywhere other than the movie page.
+
+## Decisions Pending
+
+- None recorded.
