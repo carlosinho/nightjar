@@ -14,20 +14,20 @@ export function SearchResultList({
   addAction: (result: SearchResult) => () => Promise<void>;
   empty: string;
 }) {
-  if (!results.length) return <p className="text-sm text-zinc-500 dark:text-zinc-400">{empty}</p>;
+  if (!results.length) return <p className="text-sm text-muted">{empty}</p>;
 
   return (
-    <ul className="divide-y divide-zinc-200 rounded-md border border-zinc-200 dark:divide-zinc-800 dark:border-zinc-800">
+    <ul className="divide-y divide-line overflow-hidden rounded-xl border border-line bg-surface">
       {results.map((result) => (
-        <li key={result.tmdbId} className="flex items-center gap-3 p-2">
+        <li key={result.tmdbId} className="flex items-center gap-3 p-2.5 hover:bg-surface-muted">
           <div className="w-10 shrink-0">
             <Poster path={result.posterPath} alt="" size="small" />
           </div>
-          <span className="flex-1 text-sm">
-            {result.title} {result.year && <span className="text-zinc-500 dark:text-zinc-400">({result.year})</span>}
+          <span className="flex-1 text-sm font-medium">
+            {result.title} {result.year && <span className="font-normal text-muted">({result.year})</span>}
           </span>
           {added.has(result.tmdbId) ? (
-            <span className="px-2.5 text-xs text-zinc-500 dark:text-zinc-400">Added</span>
+            <span className="px-2.5 text-xs font-medium text-muted">Added</span>
           ) : (
             <form action={addAction(result)}>
               <SubmitButton variant="primary">Add</SubmitButton>

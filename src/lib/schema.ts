@@ -83,4 +83,15 @@ export const migrations: string[] = [
   ALTER TABLE movies ADD COLUMN cast_members TEXT;    -- JSON array of {name, character}, top billed first
   ALTER TABLE movies ADD COLUMN details_fetched_at TEXT;
   `,
+  // TMDB user rating (vote_average, 0–10), used to pick the Top 5. NULL when TMDB
+  // has no votes or it hasn't been fetched yet. Existing rows are backfilled by
+  // the next sync: every show is due again, and every movie's details refetch once.
+  // Forgetting the last sync time makes that sync run at startup, not up to a day later.
+  `
+  ALTER TABLE shows ADD COLUMN rating REAL;
+  ALTER TABLE movies ADD COLUMN rating REAL;
+  UPDATE shows SET synced_at = NULL;
+  UPDATE movies SET details_fetched_at = NULL;
+  DELETE FROM app_state WHERE key = 'last_sync_at';
+  `,
 ];

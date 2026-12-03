@@ -35,9 +35,9 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
         <script dangerouslySetInnerHTML={{ __html: themeScript }} />
       </head>
       <body className="min-h-full flex flex-col">
-        <header className="border-b border-zinc-200 dark:border-zinc-800">
-          <div className="mx-auto flex w-full max-w-5xl items-center justify-between px-4 py-3">
-            <Link href="/" className="flex items-center gap-2 text-lg font-semibold tracking-tight">
+        <header className="sticky top-0 z-30 border-b border-line bg-background/80 backdrop-blur">
+          <div className="mx-auto flex w-full max-w-7xl items-center justify-between px-4 py-3">
+            <Link href="/" className="flex items-center gap-2 text-lg font-bold tracking-tight">
               <Image src={logo} alt="" width={40} height={40} loading="eager" />
               Nightjar
             </Link>
@@ -49,8 +49,8 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
             </div>
           </div>
         </header>
-        <main className="mx-auto w-full max-w-5xl flex-1 px-4 py-6">{children}</main>
-        <footer className="mx-auto w-full max-w-5xl px-4 py-6 text-xs text-zinc-500 dark:text-zinc-400">
+        <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6">{children}</main>
+        <footer className="mx-auto w-full max-w-7xl px-4 py-6 text-xs text-muted">
           Data and images from{" "}
           <a href="https://www.themoviedb.org/" className="underline" target="_blank" rel="noreferrer">
             TMDB

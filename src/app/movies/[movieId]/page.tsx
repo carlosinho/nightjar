@@ -1,23 +1,23 @@
-import Link from "next/link";
 import { notFound } from "next/navigation";
 import { connection } from "next/server";
 import { Suspense } from "react";
+import { Chip } from "@/components/chip";
+import { Breadcrumb, Hero, heroLinkClass } from "@/components/hero";
+import { Rating } from "@/components/media-list";
 import { Poster } from "@/components/poster";
 import { RemoveButton } from "@/components/remove-button";
-import { WatchedCheckbox } from "@/components/watched-checkbox";
+import { SectionHeading } from "@/components/section-heading";
+import { SubmitButton } from "@/components/submit-button";
 import { DEFAULT_USER_ID, getDb } from "@/lib/db";
 import { ensureMovieDetails } from "@/lib/movie-details";
-import { getMovieDetail, type MovieDetail } from "@/lib/movies";
+import { formatRuntime, getMovieDetail, type MovieDetail } from "@/lib/movies";
 import { tmdbMovieUrl } from "@/lib/tmdb";
 import { markMovieWatched, removeMovie } from "../actions";
 
 export default function MoviePage({ params }: PageProps<"/movies/[movieId]">) {
   return (
-    <section className="space-y-6">
-      <Link href="/movies" className="text-sm text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100">
-        ← Movies
-      </Link>
-      <Suspense fallback={<p className="text-sm text-zinc-500 dark:text-zinc-400">Loading…</p>}>
+    <section className="space-y-10">
+      <Suspense fallback={<p className="text-sm text-muted">Loading…</p>}>
         <Movie params={params} />
       </Suspense>
     </section>
@@ -33,39 +33,54 @@ async function Movie({ params }: Pick<PageProps<"/movies/[movieId]">, "params">)
 
   return (
     <>
-      <header className="flex gap-4">
-        <div className="w-24 shrink-0">
-          <Poster path={movie.posterPath} alt={movie.title} size="large" eager />
-        </div>
-        <div className="space-y-3">
-          <div className="flex flex-wrap items-baseline gap-x-3">
-            <h1 className="text-xl font-semibold">
-              {movie.title} {movie.releaseYear && <span className="font-normal text-zinc-500 dark:text-zinc-400">({movie.releaseYear})</span>}
+      <Hero posterPath={movie.posterPath}>
+        <header className="flex flex-col gap-6 p-6 sm:flex-row sm:items-end sm:p-10">
+          <div className="w-32 shrink-0 sm:w-48">
+            <Poster path={movie.posterPath} alt={movie.title} size="large" eager />
+          </div>
+          <div className="min-w-0 space-y-4">
+            <Breadcrumb
+              trail={[
+                { href: "/", label: "Home" },
+                { href: "/movies", label: "Movies" },
+              ]}
+              current={movie.title}
+            />
+            <h1 className="text-3xl font-bold tracking-tight text-balance sm:text-5xl">
+              {movie.title} {movie.releaseYear && <span className="font-normal text-muted">({movie.releaseYear})</span>}
             </h1>
-            <a
-              href={tmdbMovieUrl(movie.tmdbId)}
-              target="_blank"
-              rel="noreferrer"
-              className="text-sm text-zinc-500 hover:text-zinc-900 hover:underline dark:text-zinc-400 dark:hover:text-zinc-100"
-            >
-              TMDB ↗
-            </a>
+            <div className="flex flex-wrap gap-2">
+              <Chip>Movie</Chip>
+              {movie.rating !== null && (
+                <Chip>
+                  <Rating rating={movie.rating} />
+                </Chip>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-2 pt-2">
+              <form action={markMovieWatched.bind(null, movie.id, !movie.watched)}>
+                <SubmitButton
+                  variant={movie.watched ? "secondary" : "primary"}
+                  size="large"
+                  pressed={movie.watched}
+                  label={`Mark ${movie.title} ${movie.watched ? "unwatched" : "watched"}`}
+                >
+                  {movie.watched ? "✓ Watched" : "Mark watched"}
+                </SubmitButton>
+              </form>
+              <a href={tmdbMovieUrl(movie.tmdbId)} target="_blank" rel="noreferrer" className={heroLinkClass}>
+                TMDB ↗
+              </a>
+              <form action={removeMovie.bind(null, movie.id, true)}>
+                <RemoveButton name={movie.title} large />
+              </form>
+            </div>
           </div>
-          <div className="flex items-center gap-2">
-            <form action={markMovieWatched.bind(null, movie.id, !movie.watched)}>
-              <WatchedCheckbox watched={movie.watched} label={`Mark ${movie.title} ${movie.watched ? "unwatched" : "watched"}`}>
-                Watched
-              </WatchedCheckbox>
-            </form>
-            <form action={removeMovie.bind(null, movie.id, true)}>
-              <RemoveButton name={movie.title} />
-            </form>
-          </div>
-        </div>
-      </header>
+        </header>
+      </Hero>
 
       {/* Separate boundary: the header comes from the database, the details may need a TMDB call first. */}
-      <Suspense fallback={<p className="text-sm text-zinc-500 dark:text-zinc-400">Loading details…</p>}>
+      <Suspense fallback={<p className="text-sm text-muted">Loading details…</p>}>
         <Details movie={movie} />
       </Suspense>
     </>
@@ -82,26 +97,41 @@ async function Details({ movie }: { movie: MovieDetail }) {
     );
   }
 
-  const facts = [details.genres.join(", "), details.runtime && formatRuntime(details.runtime)].filter(Boolean).join(" · ");
-  if (!details.overview && !facts && details.cast.length === 0) {
-    return <p className="text-sm text-zinc-500 dark:text-zinc-400">TMDB has no details for this movie.</p>;
+  const facts = [details.runtime && formatRuntime(details.runtime), ...details.genres].filter((fact): fact is string => !!fact);
+  if (!details.overview && facts.length === 0 && details.cast.length === 0) {
+    return <p className="text-sm text-muted">TMDB has no details for this movie.</p>;
   }
   return (
-    <div className="space-y-6">
-      {(facts || details.overview) && (
-        <div className="space-y-2">
-          {facts && <p className="text-sm text-zinc-500 dark:text-zinc-400">{facts}</p>}
-          {details.overview && <p className="max-w-prose text-sm leading-relaxed">{details.overview}</p>}
+    <div className="space-y-10">
+      {(facts.length > 0 || details.overview) && (
+        <div className="space-y-4">
+          <SectionHeading>About {movie.title}</SectionHeading>
+          {facts.length > 0 && (
+            <div className="flex flex-wrap gap-2">
+              {facts.map((fact) => (
+                <Chip key={fact}>{fact}</Chip>
+              ))}
+            </div>
+          )}
+          {details.overview && <p className="max-w-3xl text-sm leading-relaxed">{details.overview}</p>}
         </div>
       )}
       {details.cast.length > 0 && (
-        <div className="space-y-3">
-          <h2 className="text-sm font-semibold uppercase tracking-wide text-zinc-500 dark:text-zinc-400">Cast</h2>
-          <ul className="grid gap-x-6 gap-y-1 text-sm sm:grid-cols-2">
+        <div className="space-y-4">
+          <SectionHeading>Cast</SectionHeading>
+          <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-5">
             {details.cast.map((member, index) => (
-              <li key={index}>
-                {member.name}
-                {member.character && <span className="text-zinc-500 dark:text-zinc-400"> as {member.character}</span>}
+              <li key={index} className="flex items-center gap-3 rounded-xl border border-line bg-surface p-3">
+                <span
+                  aria-hidden="true"
+                  className="flex size-10 shrink-0 items-center justify-center rounded-full bg-surface-muted text-xs font-semibold text-muted"
+                >
+                  {initials(member.name)}
+                </span>
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-medium">{member.name}</p>
+                  {member.character && <p className="truncate text-xs text-muted">{member.character}</p>}
+                </div>
               </li>
             ))}
           </ul>
@@ -111,9 +141,8 @@ async function Details({ movie }: { movie: MovieDetail }) {
   );
 }
 
-/** 136 → "2h 16m", 45 → "45m". */
-function formatRuntime(minutes: number) {
-  const hours = Math.floor(minutes / 60);
-  const rest = minutes % 60;
-  return hours ? `${hours}h${rest ? ` ${rest}m` : ""}` : `${rest}m`;
+/** "Robert Downey Jr." → "RJ": first and last word. */
+function initials(name: string) {
+  const words = name.split(/\s+/).filter(Boolean);
+  return [words[0], words.length > 1 ? words.at(-1) : undefined].map((word) => word?.[0] ?? "").join("").toUpperCase();
 }

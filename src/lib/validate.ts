@@ -26,6 +26,15 @@ export function assertYear(value: unknown): number | null {
   return value;
 }
 
+/** TMDB user ratings run 0–10. */
+export function assertRating(value: unknown): number | null {
+  if (value === null) return null;
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > 10) {
+    throw new Error("Invalid rating");
+  }
+  return value;
+}
+
 /** TMDB image paths look like "/abc123.jpg". */
 export function assertImagePath(value: unknown): string | null {
   if (value === null) return null;

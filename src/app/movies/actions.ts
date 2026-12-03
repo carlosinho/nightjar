@@ -4,7 +4,7 @@ import { refresh } from "next/cache";
 import { redirect } from "next/navigation";
 import { DEFAULT_USER_ID, getDb } from "@/lib/db";
 import { addMovieToWatchlist, removeMovieFromWatchlist, setMovieWatched, type MovieInput } from "@/lib/movies";
-import { assertBoolean, assertId, assertImagePath, assertTitle, assertYear } from "@/lib/validate";
+import { assertBoolean, assertId, assertImagePath, assertRating, assertTitle, assertYear } from "@/lib/validate";
 
 /** Saves the movie from its search result, so adding costs no TMDB calls. */
 export async function addMovie(movie: MovieInput) {
@@ -13,6 +13,7 @@ export async function addMovie(movie: MovieInput) {
     title: assertTitle(movie?.title),
     releaseYear: assertYear(movie?.releaseYear),
     posterPath: assertImagePath(movie?.posterPath),
+    rating: assertRating(movie?.rating),
   });
   refresh();
 }

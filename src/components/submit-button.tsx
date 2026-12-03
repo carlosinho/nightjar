@@ -4,21 +4,30 @@ import type { ReactNode } from "react";
 import { useFormStatus } from "react-dom";
 
 const variants = {
-  primary: "bg-zinc-900 text-white hover:bg-zinc-700 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-300",
-  secondary:
-    "border border-zinc-300 text-zinc-700 hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800",
-  quiet: "text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100",
+  primary: "bg-accent text-background hover:bg-accent/80",
+  secondary: "border border-line bg-surface hover:bg-surface-muted",
+  quiet: "text-muted hover:text-foreground",
+};
+
+const sizes = {
+  small: "rounded-md px-2.5 py-1 text-xs",
+  large: "rounded-lg px-4 py-2 text-sm",
 };
 
 /** Submit button for a Server Action form; disabled while the action runs. */
 export function SubmitButton({
   children,
   variant = "secondary",
+  size = "small",
   label,
+  pressed,
 }: {
   children: ReactNode;
   variant?: keyof typeof variants;
+  size?: keyof typeof sizes;
   label?: string;
+  /** For toggles: sets aria-pressed. */
+  pressed?: boolean;
 }) {
   const { pending } = useFormStatus();
   return (
@@ -26,7 +35,8 @@ export function SubmitButton({
       type="submit"
       disabled={pending}
       aria-label={label}
-      className={`whitespace-nowrap rounded-md px-2.5 py-1 text-xs font-medium disabled:opacity-50 ${variants[variant]}`}
+      aria-pressed={pressed}
+      className={`whitespace-nowrap font-medium transition disabled:opacity-50 ${sizes[size]} ${variants[variant]}`}
     >
       {children}
     </button>

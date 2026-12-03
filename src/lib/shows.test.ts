@@ -34,7 +34,7 @@ function episodes(season: number, count: number, firstAirDate = "2020-01-01"): E
 function addShow(tmdbId: number, name: string, eps: EpisodeInput[]) {
   const id = saveShow(
     db,
-    { tmdbId, name, firstAirYear: 2020, posterPath: null, tmdbStatus: "Returning Series", lastEpisodeTmdbId: null },
+    { tmdbId, name, firstAirYear: 2020, posterPath: null, tmdbStatus: "Returning Series", lastEpisodeTmdbId: null, rating: null },
     eps,
   );
   addShowToWatchlist(db, USER, id);
@@ -56,15 +56,24 @@ describe("saveShow", () => {
     // TMDB renames and renumbers an episode: same TMDB id, so same row.
     saveShow(
       db,
-      { tmdbId: 1, name: "Show (renamed)", firstAirYear: 2020, posterPath: null, tmdbStatus: "Ended", lastEpisodeTmdbId: 9 },
+      {
+        tmdbId: 1,
+        name: "Show (renamed)",
+        firstAirYear: 2020,
+        posterPath: null,
+        tmdbStatus: "Ended",
+        lastEpisodeTmdbId: 9,
+        rating: 8.1,
+      },
       [{ ...eps[3], number: 3, name: "Moved" }],
     );
 
     expect(db.prepare("SELECT count(*) FROM episodes").pluck().get()).toBe(2);
     expect(episodeId(id, 1, 3)).toBe(before);
-    expect(db.prepare("SELECT name, tmdb_status FROM shows").get()).toEqual({
+    expect(db.prepare("SELECT name, tmdb_status, rating FROM shows").get()).toEqual({
       name: "Show (renamed)",
       tmdb_status: "Ended",
+      rating: 8.1,
     });
   });
 

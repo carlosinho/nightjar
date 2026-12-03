@@ -1,6 +1,6 @@
 import type { Db } from "./db";
 import { saveMovieDetails, type MovieDetail, type MovieDetails } from "./movies";
-import { tmdb, type TmdbClient, type TmdbMovie } from "./tmdb";
+import { tmdb, toRating, type TmdbClient, type TmdbMovie } from "./tmdb";
 
 /** How many top-billed actors the movie page lists. */
 export const CAST_LIMIT = 10;
@@ -11,9 +11,18 @@ export const CAST_LIMIT = 10;
  * A failed fetch throws and stores nothing, so the next visit tries again.
  */
 export async function ensureMovieDetails(db: Db, movie: MovieDetail, client: TmdbClient = tmdb): Promise<MovieDetails> {
-  if (movie.details) return movie.details;
-  const details = toMovieDetails(await client.getMovie(movie.tmdbId));
-  saveMovieDetails(db, movie.id, details);
+  return movie.details ?? fetchMovieDetails(db, movie, client);
+}
+
+/** Fetches and saves the movie's details and rating (1 TMDB call). */
+export async function fetchMovieDetails(
+  db: Db,
+  movie: { id: number; tmdbId: number },
+  client: TmdbClient = tmdb,
+): Promise<MovieDetails> {
+  const data = await client.getMovie(movie.tmdbId);
+  const details = toMovieDetails(data);
+  saveMovieDetails(db, movie.id, details, toRating(data.vote_average));
   return details;
 }
 

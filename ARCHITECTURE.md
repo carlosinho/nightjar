@@ -4,7 +4,7 @@ This document covers how Nightjar works inside, and why. For what it does and ho
 
 ## Design principles
 
-- **The local database is the source of truth for everything on screen.** TMDB is contacted at only four moments: searching, adding a TV show, the daily sync, and the first time a movie's page is opened (to fetch its details once). Watchlists, progress, show pages and movie pages are rendered from SQLite, so the app keeps working when TMDB is unreachable; only a movie page that has never been opened is missing its details then.
+- **The local database is the source of truth for everything on screen.** TMDB is contacted at only four moments: searching, adding a TV show, the daily sync (which also fetches details once for movies that have no rating yet), and the first time a movie's page is opened (to fetch its details once). Watchlists, progress, show pages and movie pages are rendered from SQLite, so the app keeps working when TMDB is unreachable; only a movie page that has never been opened is missing its details then.
 - **Store everything, show only what's released.** Future episodes and episodes without a date are stored, but every query filters on the local date. When an episode's air date arrives it appears without any sync or extra API call.
 - **Spend TMDB calls deliberately.** Each operation has a fixed call budget (see [TMDB integration](#tmdb-integration)), and the code is shaped around it: speculative season batching, saving movies straight from search results, a search cache, and syncing only running shows.
 - **Derive state, don't store it.** "Watched" for a show, its progress and its next episode are all computed from `episodes` and `watch_events` at read time. The only stored watch state is the event log.
@@ -58,7 +58,7 @@ app_state (key/value)
 
 ### shows
 
-One row per TMDB show that has ever been added. Columns: `tmdb_id` (unique), `name`, `first_air_year`, `poster_path`, `tmdb_status` (TMDB's `status`, e.g. `Returning Series`, `In Production`, `Ended`, `Canceled`), `last_episode_tmdb_id`, and `synced_at` (UTC, set by every `saveShow`).
+One row per TMDB show that has ever been added. Columns: `tmdb_id` (unique), `name`, `first_air_year`, `poster_path`, `tmdb_status` (TMDB's `status`, e.g. `Returning Series`, `In Production`, `Ended`, `Canceled`), `last_episode_tmdb_id`, `rating` (TMDB's `vote_average`, migration 3) and `synced_at` (UTC, set by every `saveShow`).
 
 - `tmdb_status` and `synced_at` decide whether a show is included in the daily sync.
 - **Exception:** `last_episode_tmdb_id` is written on every import and sync, but **nothing reads it**. It was meant for detecting new episodes, but the sync design changed after the TMDB spike (see [Daily sync](#5-daily-sync)). It's kept as informational data, and the schema comment says so.
@@ -72,6 +72,8 @@ Regular-season episodes of stored shows: `tmdb_id` (unique), `show_id` (cascade 
 `tmdb_id` (unique), `title`, `release_year`, `poster_path`. Only the year is stored, because the year is all the UI needs to tell films apart. The row is written from the search result the user clicked. Movies are never refreshed afterwards, except when added again from a newer search result.
 
 Migration 2 added the movie page details: `overview`, `runtime` (minutes), `genres` (JSON array of names), `cast_members` (JSON array of `{name, character}`, the top 10 billed; `cast` is an SQL keyword) and `details_fetched_at`. They're filled the first time the movie's page is opened (see [Rendering the movie page](#7-rendering-the-movie-page-0-or-1-tmdb-calls)) and never refreshed. Re-adding a movie doesn't touch them.
+
+Migration 3 added `rating` to `shows` and `movies`: TMDB's `vote_average` (0–10), stored as `NULL` when TMDB reports 0 because nobody has voted (`toRating`). It's only used to show `★ 8.4` and pick the Top 5. Shows get it from every import and sync; movies from the search result they're added from, and from the details fetch, which saves it alongside the details. To backfill existing rows, the migration clears `shows.synced_at` (so every show is due in the next sync) and `movies.details_fetched_at` (so the next sync fetches each movie once, see [Daily sync](#5-daily-sync)), and deletes `last_sync_at` so that sync runs at the next startup instead of up to a day later.
 
 ### watchlist_shows / watchlist_movies
 
@@ -138,7 +140,7 @@ The middle trigger needs no write at all. If TMDB already listed an episode with
 idle ──scheduler tick, due (≥24h since last_sync_at, or never)──▶ acquire lock
 idle ──"Check now"────────────────────────────────────────────────▶ acquire lock
 acquire lock ──held by another run (< 1h old)──▶ skipped ("[sync] skipped: another sync is running")
-acquire lock ──ok──▶ sync each show ──▶ record last_sync_at (unless every show failed) ──▶ release lock
+acquire lock ──ok──▶ sync each show ──▶ fetch unrated movies ──▶ record last_sync_at (unless every fetch failed) ──▶ release lock
 ```
 
 ## Main data flows
@@ -191,6 +193,7 @@ next start/dev ─▶ instrumentation.register()
 check ─▶ runSyncIfDue ─▶ isSyncDue? ─▶ syncAll(db)
 syncAll:
   acquireLock ─▶ showsToSync ─▶ for each (sequentially): syncShow ─▶ count new episodes
+             ─▶ moviesToFetch ─▶ for each (sequentially): fetchMovieDetails
              ─▶ setLastSyncAt (unless all failed) ─▶ delete lock
 ```
 
@@ -200,20 +203,21 @@ syncAll:
   - Only if TMDB lists seasons beyond `latest + 1` that weren't returned does it call `getSeasons` for them.
   - A show with no stored episodes falls back to a full `importShow`.
 - **This replaced the original plan** of comparing `last_episode_to_air` and then fetching seasons, which would have needed two calls whenever something changed. The spike confirmed that missing appended seasons are simply left out.
+- **`moviesToFetch`** picks watchlisted movies with neither details nor a rating: ones added from a search result TMDB had no votes for, and every movie that existed before migration 3. Each costs one `GET /movie/{id}?append_to_response=credits`, which saves both the rating and the page details, so each movie is fetched at most once this way. The log line adds `fetched N movies` when there were any.
 - **`newEpisodes`** in the log is the change in the total `episodes` row count. It counts newly listed episodes, including future-dated ones, not newly *released* ones.
 
 ### 6. Rendering the show page
 
 `getShowDetail` returns the show's progress row (the same SQL as the list), or `null` if the show isn't on the user's watchlist, which leads to `notFound()`. It also returns every released episode, grouped by season.
 
-Only one season's episodes are rendered: `?season=N` if that season has released episodes, otherwise the season of the next unwatched episode, otherwise the last season. Other seasons render as `<Link replace scroll={false}>` rows.
+Only one season's episodes are rendered: `?season=N` if that season has released episodes, otherwise the season of the next unwatched episode, otherwise the last season. Every season renders as a card that's a `<Link replace scroll={false}>`; the open one is highlighted, and its episodes are listed below the cards.
 
 ### 7. Rendering the movie page (0 or 1 TMDB calls)
 
 Movies are added from search results, so the page's details (overview, genres, runtime, cast) aren't known until the page is first opened.
 
 1. `getMovieDetail` returns the stored movie with its watched flag, or `null` if it isn't on the user's watchlist, which leads to `notFound()`. The header (poster, title, TMDB link, **Watched**, remove) renders from this alone.
-2. The details sit in a nested `<Suspense>`. `ensureMovieDetails` returns the stored details if `details_fetched_at` is set. Otherwise it makes one call, `GET /movie/{id}?append_to_response=credits`, keeps the top 10 cast members by billing order, and saves the result with `saveMovieDetails`. This is the only database write that happens during rendering.
+2. The details sit in a nested `<Suspense>`. `ensureMovieDetails` returns the stored details if `details_fetched_at` is set. Otherwise it makes one call, `GET /movie/{id}?append_to_response=credits`, keeps the top 10 cast members by billing order, and saves the result, plus the rating from the same response, with `saveMovieDetails`. This is the only database write that happens during rendering.
 3. If the call fails (missing or rejected token, offline), the details area shows *"Couldn't load details from TMDB: …"* and nothing is stored, so the next visit tries again. The header still works.
 
 Card links are prefetched, but with Partial Prefetching a prefetch only loads the static shell, so it never triggers the TMDB call. Two simultaneous first visits could both fetch; both write the same data.
@@ -224,17 +228,17 @@ Pages (all dynamic, with Partial Prerendering: a static shell plus Suspense-stre
 
 | Route | Server Components and data |
 | --- | --- |
-| `/` | `ToWatch` (`getShowWatchlist`, `getMovieWatchlist`, keeping only `toWatch`), rendered with the shared `ShowGrid` and `MovieGrid` |
-| `/tv` | `SyncStatus` (`getLastSyncAt`) · `TvPanel` → `SearchResults` (`searchTv`, `watchlistShowTmdbIds`) · `Watchlist` (`getShowWatchlist`) |
+| `/` | `ToWatch` (`getShowWatchlist`, `getMovieWatchlist`, keeping only `toWatch`), rendered as `FeaturedHero` (a random To watch item, read with `getShowDetail` or `getMovieDetail`; stored data only, never a TMDB call), `TopPicks` (shows and movies mixed, through `topRated`) and the shared `ShowGrid` and `MovieGrid` |
+| `/tv` | `SyncStatus` (`getLastSyncAt`) · `TvPanel` → `SearchResults` (`searchTv`, `watchlistShowTmdbIds`) · `Watchlist` (`getShowWatchlist`, with `TopPicks`) |
 | `/tv/[showId]` | `Show` (`getShowDetail`), with `?season=` choosing the open season |
 | `/movies/[movieId]` | `Movie` (`getMovieDetail`) → `Details` (`ensureMovieDetails`, in its own `<Suspense>`) |
-| `/movies` | `MoviesPanel` → `SearchResults` (`searchMovies`, `watchlistMovieTmdbIds`) · `Watchlist` (`getMovieWatchlist`) |
+| `/movies` | `MoviesPanel` → `SearchResults` (`searchMovies`, `watchlistMovieTmdbIds`) · `Watchlist` (`getMovieWatchlist`, with `TopPicks`) |
 
 Server Actions. These are the only way to change data; each is a POST to the page URL that Next.js creates automatically:
 
 | Action | Arguments (validated with) | Effect | Afterwards |
 | --- | --- | --- | --- |
-| `addMovie` | `{tmdbId: assertId, title: assertTitle, releaseYear: assertYear, posterPath: assertImagePath}` | upsert movie + add to watchlist | `refresh()` |
+| `addMovie` | `{tmdbId: assertId, title: assertTitle, releaseYear: assertYear, posterPath: assertImagePath, rating: assertRating}` | upsert movie + add to watchlist | `refresh()` |
 | `removeMovie` | `movieId: assertId, leavePage: assertBoolean` | delete watchlist row | `redirect("/movies")` from the movie page (`leavePage`), otherwise `refresh()` so a search in `?q=` is kept |
 | `markMovieWatched` | `movieId: assertId, watched: assertBoolean` | insert or delete watch events | `refresh()` |
 | `addShow` | `tmdbId: assertId` | `importShow` + add to watchlist | `refresh()` |
@@ -274,7 +278,7 @@ Call budget per operation:
 | Search | 1 per distinct normalised query per hour (0 if the query is under 2 characters) |
 | Add movie | 0 |
 | Add show | 1 + ⌈(seasons not in 1–20) / 20⌉ |
-| Daily sync | per show: 1, plus 1 if more than one new season appeared; ended/canceled shows: 0, except once every 30 days |
+| Daily sync | per show: 1, plus 1 if more than one new season appeared; ended/canceled shows: 0, except once every 30 days. Plus 1 per watchlisted movie with neither details nor a rating, once per movie |
 | Opening a movie page | 1 the first time for each movie, 0 afterwards |
 | Rendering any other page | 0 |
 
@@ -283,10 +287,13 @@ Call budget per operation:
 - **Cache Components and Partial Prefetching** are on (`next.config.ts`). Every page puts its data-dependent parts in `<Suspense>`. The `Nav` tab bar calls `usePathname()`, which on the dynamic `/tv/[showId]` route is runtime data. It's therefore wrapped in `<Suspense fallback={<NavLinks />}>`, which shows the same links without the active highlight.
 - **Hidden routes stay mounted.** With Cache Components, Next keeps recently visited routes mounted but hidden (React `<Activity>`), so client state survives navigation. This broke `SearchBox` once: after visiting a show and coming back, the input still held the old query. The fix is that `SearchBox` follows the server-provided `?q=` whenever it changes *and the input isn't focused*. The focus check stops it from overwriting text you're still typing while an earlier search result arrives.
 - **After a mutation**, Server Actions call `refresh()` (from `next/cache`) to re-render the current route with fresh database reads. Nothing is cached, so no tags need invalidating.
-- **Pending state:** `SubmitButton` and `RemoveButton` use `useFormStatus` to disable themselves while their action runs. `WatchedCheckbox` (episodes and movies) is a plain submit button rendered on the server, with no pending state.
+- **Pending state:** `SubmitButton` and `RemoveButton` use `useFormStatus` to disable themselves while their action runs. `WatchedCheckbox` (episodes and movie cards) is a plain submit button rendered on the server, with no pending state. The movie page header uses a `SubmitButton` with `aria-pressed` instead.
 - **Remove confirmation:** `RemoveButton` is a `type="button"` trash icon that opens a native `<dialog>` (`showModal()`) placed inside the action's form; only the dialog's **Remove** button submits. A click before hydration therefore does nothing rather than removing without confirmation. The dialog is styled with `dark:` classes so it follows the app theme, which `window.confirm` wouldn't.
 - **TMDB links:** the movie page header, the show page header and each episode row link to themoviedb.org (`tmdbMovieUrl`, `tmdbShowUrl`, `tmdbEpisodeUrl` in `lib/tmdb.ts`), opening in a new tab. Episode links are built from the stored season and number, so they can point at the wrong episode if TMDB renumbers a show before the next sync.
 - **Theme:** Tailwind's `dark:` variant follows a `.dark` class on `<html>` (`@custom-variant` in `globals.css`), not the media query. An inline `<head>` script (`themeScript` in `components/theme.ts`) adds the class before the first paint if `localStorage.theme` is `"dark"`, or if it's unset and the OS prefers dark; `<html>` has `suppressHydrationWarning` for that reason. `ThemeToggle` flips the class and saves the choice, and re-applies it in `useLayoutEffect` because React resets `<html>` attributes on Strict Mode's dev remount. Its icon and label switch through `dark:` classes, so it has no React state. The choice lives in `localStorage` rather than a cookie because reading a cookie in the root layout would stop pages being prerendered.
+- **Colours** are CSS variables in `globals.css` (`--surface`, `--line`, `--muted`, `--accent`…) holding the neutral zinc palette, redefined under `.dark` and exposed to Tailwind through `@theme inline` (`bg-surface`, `border-line`, `text-muted`, `bg-accent`). `accent` is near-black in light mode and near-white in dark, with `text-background` on top. Markup uses these tokens instead of `zinc-*`/`dark:` pairs. There are no gradients.
+- **Hero banners** (home, movie and show pages) use the poster itself, enlarged and blurred under a translucent surface layer, as the background (`components/hero.tsx`), since no backdrop images are stored. The home banner picks its item with `Math.random()`, which Cache Components allows because it runs after `await connection()` inside `<Suspense>`; it therefore changes on every render, including the `refresh()` after a mark action on home.
+- **The Top 5 row** (`components/top-picks.tsx`) is plain CSS (`overflow-x-auto` with scroll snapping) rather than a carousel, so it needs no client code. `topRated` (`lib/ratings.ts`) sorts by rating, drops unrated items and keeps ties in their watchlist order. The `Rating` component's screen-reader label is absolutely positioned, so the component is `relative`: without that, the label escapes the row's scroll container and makes the whole page scroll sideways.
 
 ## Performance decisions
 
@@ -353,21 +360,22 @@ Nightjar is sized for one person and one machine, and the constraints are delibe
 
 ## Testing
 
-`npm test` runs 69 Vitest tests in 9 files. Every test uses an in-memory database (`openDb(":memory:")`) and, where TMDB is involved, a fake `TmdbClient` or `fetch` passed in through the optional parameters, so no network is needed.
+`npm test` runs 74 Vitest tests in 10 files. Every test uses an in-memory database (`openDb(":memory:")`) and, where TMDB is involved, a fake `TmdbClient` or `fetch` passed in through the optional parameters, so no network is needed.
 
 | File | Covers |
 | --- | --- |
-| `db.test.ts` (5) | schema creation, user seeding, re-running migrations is a no-op, file creation and reopening, WAL mode, foreign keys, the `watch_events` CHECK |
+| `db.test.ts` (6) | schema creation, user seeding, re-running migrations is a no-op, file creation and reopening, WAL mode, foreign keys, the `watch_events` CHECK, migration 3 making existing shows and movies refetch |
 | `dates.test.ts` (3) | local date formatting, year extraction, the release rule including empty and `NULL` dates |
 | `tmdb.test.ts` (11) | auth header, language and query params, 429 retry with `Retry-After`, retry limit, 401 message, missing token, season appending and the 20-item split, the over-20 guard, movie details with credits in one call, poster URLs, TMDB page links |
-| `search.test.ts` (9) | release filtering, the 2-character minimum, cache hits ignoring case and spacing, TTL expiry, filtering by the current date on cached results, the 10-result cap applied after filtering, TV mapping, separate movie and TV caches |
-| `movies.test.ts` (9) | add order, idempotent add with detail refresh, watched transitions, ordering by watch time, history kept on removal, membership ids, movie detail before and after details are saved, details kept on re-add, `null` for non-watchlisted movies |
-| `movie-details.test.ts` (3) | first visit fetches and saves while later visits make no call, top-10 cast by billing order and empty values as missing, a failed fetch stores nothing |
+| `search.test.ts` (9) | release filtering, ratings (0 votes as none), the 2-character minimum, cache hits ignoring case and spacing, TTL expiry, filtering by the current date on cached results, the 10-result cap applied after filtering, TV mapping, separate movie and TV caches |
+| `movies.test.ts` (10) | add order, idempotent add with detail and rating refresh, watched transitions, ordering by watch time, history kept on removal, membership ids, movie detail before and after details are saved, details kept on re-add, `moviesToFetch` selection, `null` for non-watchlisted movies |
+| `movie-details.test.ts` (3) | first visit fetches and saves details and rating while later visits make no call, top-10 cast by billing order and empty values as missing, a failed fetch stores nothing |
 | `shows.test.ts` (13) | specials skipped, renumbering kept on the same row, empty air dates, progress and next-episode calculation, Watched ↔ To watch including a new episode airing, zero-release shows, activity ordering, watchlist scoping, single and bulk marking (up-to across seasons, season, show), re-add restoring progress, detail grouping, `null` for non-watchlisted shows |
 | `tv-import.test.ts` (3) | one call for 20 or fewer seasons, follow-up calls for seasons beyond 20 and unusual numbers, imported data showing up in the watchlist |
-| `sync.test.ts` (13) | unchanged show costs 1 call with `[latest, latest+1]`, new episode, new season, multi-season jump (second call), status refresh, `showsToSync` selection including the 30-day recheck and watchlist scoping, continuing past failures, all-fail not recorded, lock exclusion and release, stale-lock takeover, due calculation |
+| `ratings.test.ts` (2) | Top 5 order with unrated items dropped and ties kept in order, rating formatting |
+| `sync.test.ts` (14) | unchanged show costs 1 call with `[latest, latest+1]`, new episode, new season, multi-season jump (second call), status and rating refresh, unrated movies fetched once, `showsToSync` selection including the 30-day recheck and watchlist scoping, continuing past failures, all-fail not recorded, lock exclusion and release, stale-lock takeover, due calculation |
 
-**Not covered by automated tests:** React components and pages (including the theme toggle), the Server Action wrappers, the `setInterval` scheduler and `instrumentation.ts`, and `error.tsx`. These were checked by hand in a browser against real TMDB data during development: search, add, every mark action, remove, season switching, "Check now", the not-found page, bad-token search, startup sync, and no sync during `next build`. The dashboard (`/`) was checked to render the to-watch lists, but its mark buttons haven't been clicked there; they're the same Server Actions as on the panels. The TMDB links, watched checkboxes and remove dialog were checked to render in light and dark themes, and the dialog to open and cancel, but confirming a removal through it hasn't been clicked. The movie page was checked in a production build against a copy of a real database: opening it from a card, details stored on the first visit and rendered without TMDB on later ones (with a rejected token), the inline error with a rejected token, card prefetches not fetching details, the Watched checkbox, removal through the dialog returning to `/movies`, the not-found page for unknown ids, and the dark theme. There's no end-to-end test suite.
+**Not covered by automated tests:** React components and pages (including the theme toggle), the Server Action wrappers, the `setInterval` scheduler and `instrumentation.ts`, and `error.tsx`. These were checked by hand in a browser against real TMDB data during development: search, add, every mark action, remove, season switching, "Check now", the not-found page, bad-token search, startup sync, and no sync during `next build`. The dashboard (`/`) was checked to render the to-watch lists, but its mark buttons haven't been clicked there; they're the same Server Actions as on the panels. The TMDB links, watched checkboxes and remove dialog were checked to render in light and dark themes, and the dialog to open and cancel, but confirming a removal through it hasn't been clicked. After the v0.2 restyle, the dashboard, both panels with search results, a show page and a movie page were checked to render in the dev server in light and dark themes and at phone width (390 px, with no horizontal page scrolling); no actions were clicked during that check. The ratings migration and backfill were checked against a copy of a real database: **Check now** fetched 6 shows and 52 movies (58 calls, about 12 s), after which the Top 5 rows and card ratings rendered on all three listing pages. The movie page was checked in a production build against a copy of a real database: opening it from a card, details stored on the first visit and rendered without TMDB on later ones (with a rejected token), the inline error with a rejected token, card prefetches not fetching details, the Watched checkbox, removal through the dialog returning to `/movies`, the not-found page for unknown ids, and the dark theme. There's no end-to-end test suite.
 
 ## Maintenance notes
 

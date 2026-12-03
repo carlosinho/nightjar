@@ -11,14 +11,17 @@ Existing trackers bundle social feeds, ratings, recommendations, calendars and s
 - Only **released** content. Unreleased movies, shows that haven't premiered and future episodes are never shown.
 - New-episode detection limited to shows on your watchlist, with as few TMDB calls as possible.
 
-Explicitly out of scope: calendars, "new since you last looked" views, where-to-stream information, ratings, reviews, recommendations and social features.
+Explicitly out of scope: calendars, "new since you last looked" views, where-to-stream information, rating titles yourself, reviews, recommendations and social features. TMDB's own user rating is shown on cards and picks the Top 5, nothing more.
 
 ## Features
 
 ### Dashboard (`/`)
 
-- Everything still to watch in one place: TV shows on top, then movies, each in the same order as on its panel. Watched items stay on the panels.
-- Cards keep their quick actions (**Watched S2E04** for shows, the **Watched** checkbox for movies). Searching and removing happen on the panels, which the section headings link to.
+- Everything still to watch in one place: a banner, a **Top 5** row, then TV shows, then movies, each grid in the same order as on its panel. Watched items stay on the panels.
+- The banner features a random show or movie from your To watch list, different on every visit, with its stored details: year, TMDB rating, seasons and progress for shows, running time, genres and overview for movies (once fetched). It links to the item's page and to TMDB. Home never calls TMDB itself.
+- **Top 5** is a horizontally scrolling, numbered row of the five highest-rated things to watch by TMDB user rating, shows and movies mixed. Shows count only if they have a released episode left to watch, and unrated titles are left out. The row is hidden when nothing qualifies.
+- Every card shows `SERIES · 2008` or `MOVIE · 1994` and the TMDB rating (`★ 8.4`).
+- Movie cards keep their **Watched** checkbox; episodes are marked on the show page. Searching and removing happen on the panels, which the section headings link to.
 - The **Nightjar** name and logo in the header link here.
 - The sun/moon button in the header switches between light and dark. Until you pick one, the theme follows your OS setting; the choice is remembered in this browser.
 
@@ -26,14 +29,15 @@ Explicitly out of scope: calendars, "new since you last looked" views, where-to-
 
 - Search TMDB by title. Results show `Title (Year)`, so *Street Fighter (1994)* and *Street Fighter (2026)* are easy to tell apart.
 - Results include released movies only, at most 10. Titles already on your list show **Added** instead of an **Add** button.
-- Adding a movie takes no extra TMDB call; it's saved from the search result.
+- Adding a movie takes no extra TMDB call; it's saved from the search result, rating included. Movies added before ratings were stored (or that TMDB had no votes for) get theirs, and their page details, in the next daily sync.
+- Above the watchlist, a **Top 5** row shows the five highest-rated movies still to watch.
 - The watchlist is a poster grid split into **To watch** (most recently added first) and **Watched** (most recently watched first).
 - Clicking a movie's poster or title opens its movie page.
 - Each movie has a **Watched** checkbox and a trash-can button. Removing asks for confirmation first and keeps the watch history, so re-adding a movie brings it back as Watched.
 
 ### Movie page (`/movies/[movieId]`)
 
-- Header with the poster, a **TMDB ↗** link to the movie on TMDB, the **Watched** checkbox, and a trash-can button that removes the movie after a confirmation (keeping history) and returns you to `/movies`.
+- Header with the poster, the TMDB rating, a **Mark watched** button (it reads **✓ Watched** once watched; click again to unmark), a **TMDB ↗** link to the movie on TMDB, and a trash-can button that removes the movie after a confirmation (keeping history) and returns you to `/movies`.
 - Below it: genres and running time, the overview, and the top 10 billed cast members with their characters.
 - The details are fetched from TMDB the first time you open the page (one call) and stored, so later visits work offline. If that first fetch fails, the page says so and tries again next time.
 
@@ -44,16 +48,18 @@ Explicitly out of scope: calendars, "new since you last looked" views, where-to-
 - The watchlist is a poster grid split into **To watch** and **Watched**. Neither status is set by hand:
   - A show is **Watched** when every released episode is marked watched.
   - It moves back to **To watch** automatically when a new episode airs.
-- Each card shows a progress bar, `12 / 19 episodes · next S2E04`, and a one-click **Watched S2E04** button.
+- Above the watchlist, a **Top 5** row shows the five highest-rated shows with a released episode left to watch.
+- Each card shows a **Next S2E04** badge and a progress bar on the poster, and `12 / 19 episodes` below it. Episodes are marked on the show page.
+- The rating is refreshed whenever the show is synced.
 - Both lists put the most recently *active* show first. Activity means you watched an episode, added the show, or a new episode aired.
 - Above the list, a line says when new episodes were last checked, with a **Check now** button.
 
 ### Show page (`/tv/[showId]`)
 
-- Header with the poster, a **TMDB ↗** link to the show on TMDB, progress, **Mark all watched / unwatched**, and a trash-can button that removes the show after a confirmation (keeping history) and returns you to `/tv`.
+- Header with the poster, the TMDB rating, a **TMDB ↗** link to the show on TMDB, progress, **Mark all watched / unwatched**, and a trash-can button that removes the show after a confirmation (keeping history) and returns you to `/tv`.
 - One season is expanded at a time:
   - By default it's the season with your next unwatched episode, or the latest season if you're caught up.
-  - Other seasons are one-line links that open them (`?season=N`).
+  - Every season has a card with its watched count, year and progress; clicking one opens that season below the cards (`?season=N`).
 - The open season lists its released episodes with:
   - a checkbox to toggle each episode
   - the air date
@@ -146,7 +152,7 @@ There is no REST or JSON API and there are no route handlers. Pages are server-r
 
 | Route | Purpose | Query parameters |
 | --- | --- | --- |
-| `/` | Dashboard: TV shows and movies still to watch | none |
+| `/` | Dashboard: a random pick, Top 5, then TV shows and movies still to watch | none |
 | `/tv` | TV watchlist and TV search | `q`: search text |
 | `/tv/[showId]` | One show's episodes. `showId` is Nightjar's internal show id, not the TMDB id. Unknown or removed shows render the not-found page. | `season`: which season to expand |
 | `/movies` | Movie watchlist and movie search | `q`: search text |
@@ -157,7 +163,7 @@ There is no REST or JSON API and there are no route handlers. Pages are server-r
 | `addMovie`, `removeMovie`, `markMovieWatched` | `src/app/movies/actions.ts` | 0 |
 | `addShow` | `src/app/tv/actions.ts` | 1 for shows with up to 20 seasons, plus 1 per further 20 |
 | `removeShow`, `markEpisode`, `markUpTo`, `markSeason`, `markShow` | `src/app/tv/actions.ts` | 0 |
-| `syncNow` (the **Check now** button) | `src/app/tv/actions.ts` | about 1 per show being checked |
+| `syncNow` (the **Check now** button) | `src/app/tv/actions.ts` | about 1 per show being checked, plus 1 per movie still missing a rating (once each) |
 
 Arguments and behaviour are documented in [ARCHITECTURE.md](ARCHITECTURE.md#routes-and-server-actions).
 
@@ -178,7 +184,7 @@ src/
     tv/page.tsx             TV search + watchlist + "Check now"
     tv/[showId]/page.tsx    show page with the episode checklist
     tv/actions.ts           TV Server Actions
-  components/               nav tabs, theme toggle, poster, show and movie grids, debounced search box, search results, submit button, watched checkbox, remove button with confirmation dialog
+  components/               nav tabs, theme toggle, poster, show and movie grids, Top 5 row, hero banner and breadcrumb (also used for the home banner), section heading, chip, debounced search box, search results, submit button, watched checkbox, remove button with confirmation dialog
   lib/
     db.ts, schema.ts        SQLite connection and append-only migrations
     tmdb.ts                 TMDB client

@@ -1,7 +1,9 @@
 import type { Db } from "./db";
 import { yearOf } from "./dates";
+import { fetchMovieDetails } from "./movie-details";
+import { moviesToFetch } from "./movies";
 import { saveShow } from "./shows";
-import { tmdb, type TmdbClient } from "./tmdb";
+import { tmdb, toRating, type TmdbClient } from "./tmdb";
 import { importShow, toEpisodes } from "./tv-import";
 
 export const SYNC_INTERVAL_MS = 24 * 60 * 60 * 1000;
@@ -13,7 +15,8 @@ const LOCK_TIMEOUT_MS = 60 * 60 * 1000;
 const LAST_SYNC_KEY = "last_sync_at";
 const LOCK_KEY = "sync_lock";
 
-export type SyncResult = { checked: number; failed: number; newEpisodes: number };
+/** `movies` counts movies whose details and rating were fetched (see moviesToFetch). */
+export type SyncResult = { checked: number; movies: number; failed: number; newEpisodes: number };
 
 /**
  * Refreshes one show in a single TMDB call: details plus its latest stored season
@@ -44,6 +47,7 @@ export async function syncShow(db: Db, tmdbId: number, client: TmdbClient = tmdb
       posterPath: show.poster_path,
       tmdbStatus: show.status ?? null,
       lastEpisodeTmdbId: show.last_episode_to_air?.id ?? null,
+      rating: toRating(show.vote_average),
     },
     seasons.flatMap(toEpisodes),
   );
@@ -65,9 +69,10 @@ export function showsToSync(db: Db): number[] {
 }
 
 /**
- * Syncs every show that needs it, one at a time. Returns null if another run holds
- * the lock. The run is recorded as done unless every show failed (e.g. offline),
- * so a failed day is retried at the next check.
+ * Syncs every show that needs it, one at a time, then fetches any movies still
+ * missing a rating. Returns null if another run holds the lock. The run is recorded
+ * as done unless every fetch failed (e.g. offline), so a failed day is retried at
+ * the next check.
  */
 export async function syncAll(
   db: Db,
@@ -78,6 +83,7 @@ export async function syncAll(
     const countEpisodes = () => db.prepare("SELECT count(*) FROM episodes").pluck().get() as number;
     const before = countEpisodes();
     const ids = showsToSync(db);
+    const movies = moviesToFetch(db);
     let failed = 0;
     for (const id of ids) {
       try {
@@ -87,8 +93,17 @@ export async function syncAll(
         console.error(`[sync] show ${id} failed:`, error instanceof Error ? error.message : error);
       }
     }
-    if (ids.length === 0 || failed < ids.length) setLastSyncAt(db, now);
-    return { checked: ids.length, failed, newEpisodes: countEpisodes() - before };
+    for (const movie of movies) {
+      try {
+        await fetchMovieDetails(db, movie, client);
+      } catch (error) {
+        failed++;
+        console.error(`[sync] movie ${movie.tmdbId} failed:`, error instanceof Error ? error.message : error);
+      }
+    }
+    const total = ids.length + movies.length;
+    if (total === 0 || failed < total) setLastSyncAt(db, now);
+    return { checked: ids.length, movies: movies.length, failed, newEpisodes: countEpisodes() - before };
   } finally {
     db.prepare("DELETE FROM app_state WHERE key = ?").run(LOCK_KEY);
   }

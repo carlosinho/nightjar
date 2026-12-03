@@ -5,6 +5,8 @@ export type MovieInput = {
   title: string;
   releaseYear: number | null;
   posterPath: string | null;
+  /** TMDB user rating, 0–10; null when nobody has voted. */
+  rating: number | null;
 };
 
 export type WatchlistMovie = MovieInput & { id: number; watched: boolean };
@@ -19,6 +21,13 @@ export type MovieDetails = {
   cast: CastMember[];
 };
 
+/** 136 → "2h 16m", 45 → "45m". */
+export function formatRuntime(minutes: number): string {
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  return hours ? `${hours}h${rest ? ` ${rest}m` : ""}` : `${rest}m`;
+}
+
 /** `details` is null until they've been fetched. */
 export type MovieDetail = WatchlistMovie & { details: MovieDetails | null };
 
@@ -27,13 +36,14 @@ export function addMovieToWatchlist(db: Db, userId: number, movie: MovieInput): 
   return db.transaction(() => {
     const id = db
       .prepare(
-        `INSERT INTO movies (tmdb_id, title, release_year, poster_path) VALUES (?, ?, ?, ?)
+        `INSERT INTO movies (tmdb_id, title, release_year, poster_path, rating) VALUES (?, ?, ?, ?, ?)
          ON CONFLICT (tmdb_id) DO UPDATE SET
-           title = excluded.title, release_year = excluded.release_year, poster_path = excluded.poster_path
+           title = excluded.title, release_year = excluded.release_year, poster_path = excluded.poster_path,
+           rating = excluded.rating
          RETURNING id`,
       )
       .pluck()
-      .get(movie.tmdbId, movie.title, movie.releaseYear, movie.posterPath) as number;
+      .get(movie.tmdbId, movie.title, movie.releaseYear, movie.posterPath, movie.rating) as number;
     db.prepare("INSERT OR IGNORE INTO watchlist_movies (user_id, movie_id) VALUES (?, ?)").run(userId, id);
     return id;
   })();
@@ -59,7 +69,7 @@ export function setMovieWatched(db: Db, userId: number, movieId: number, watched
 export function getMovieWatchlist(db: Db, userId: number): { toWatch: WatchlistMovie[]; watched: WatchlistMovie[] } {
   const rows = db
     .prepare(
-      `SELECT m.id, m.tmdb_id AS tmdbId, m.title, m.release_year AS releaseYear, m.poster_path AS posterPath,
+      `SELECT m.id, m.tmdb_id AS tmdbId, m.title, m.release_year AS releaseYear, m.poster_path AS posterPath, m.rating,
               (SELECT max(e.id) FROM watch_events e WHERE e.user_id = w.user_id AND e.movie_id = m.id) AS lastWatchId
        FROM watchlist_movies w
        JOIN movies m ON m.id = w.movie_id
@@ -79,7 +89,7 @@ export function getMovieWatchlist(db: Db, userId: number): { toWatch: WatchlistM
 export function getMovieDetail(db: Db, userId: number, movieId: number): MovieDetail | null {
   const row = db
     .prepare(
-      `SELECT m.id, m.tmdb_id AS tmdbId, m.title, m.release_year AS releaseYear, m.poster_path AS posterPath,
+      `SELECT m.id, m.tmdb_id AS tmdbId, m.title, m.release_year AS releaseYear, m.poster_path AS posterPath, m.rating,
               m.overview, m.runtime, m.genres, m.cast_members AS castMembers, m.details_fetched_at AS detailsFetchedAt,
               EXISTS (SELECT 1 FROM watch_events e WHERE e.user_id = w.user_id AND e.movie_id = m.id) AS watched
        FROM watchlist_movies w
@@ -109,11 +119,35 @@ export function getMovieDetail(db: Db, userId: number, movieId: number): MovieDe
   };
 }
 
-export function saveMovieDetails(db: Db, movieId: number, details: MovieDetails): void {
+/** Saves the movie page details, plus the rating that comes with them. */
+export function saveMovieDetails(db: Db, movieId: number, details: MovieDetails, rating: number | null): void {
   db.prepare(
-    `UPDATE movies SET overview = ?, runtime = ?, genres = ?, cast_members = ?, details_fetched_at = datetime('now')
+    `UPDATE movies SET overview = ?, runtime = ?, genres = ?, cast_members = ?, rating = ?,
+       details_fetched_at = datetime('now')
      WHERE id = ?`,
-  ).run(details.overview, details.runtime, JSON.stringify(details.genres), JSON.stringify(details.cast), movieId);
+  ).run(
+    details.overview,
+    details.runtime,
+    JSON.stringify(details.genres),
+    JSON.stringify(details.cast),
+    rating,
+    movieId,
+  );
+}
+
+/**
+ * Watchlisted movies with neither details nor a rating: added without one, or
+ * from before ratings were stored. The daily sync fetches each once.
+ */
+export function moviesToFetch(db: Db): { id: number; tmdbId: number }[] {
+  return db
+    .prepare(
+      `SELECT DISTINCT m.id, m.tmdb_id AS tmdbId FROM movies m
+       JOIN watchlist_movies w ON w.movie_id = m.id
+       WHERE m.details_fetched_at IS NULL AND m.rating IS NULL
+       ORDER BY m.id`,
+    )
+    .all() as { id: number; tmdbId: number }[];
 }
 
 export function watchlistMovieTmdbIds(db: Db, userId: number): Set<number> {

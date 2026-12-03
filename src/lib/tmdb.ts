@@ -13,6 +13,7 @@ export type TmdbMovieResult = {
   title: string;
   release_date?: string;
   poster_path: string | null;
+  vote_average?: number;
 };
 
 export type TmdbTvResult = {
@@ -20,6 +21,7 @@ export type TmdbTvResult = {
   name: string;
   first_air_date?: string;
   poster_path: string | null;
+  vote_average?: number;
 };
 
 export type TmdbEpisode = {
@@ -41,6 +43,7 @@ export type TmdbShow = {
   first_air_date: string | null;
   poster_path: string | null;
   status: string;
+  vote_average?: number;
   number_of_seasons: number;
   seasons: { season_number: number; episode_count: number; air_date: string | null }[];
   last_episode_to_air: TmdbEpisode | null;
@@ -59,6 +62,7 @@ export type TmdbMovie = {
   overview: string | null;
   runtime: number | null;
   genres: { id: number; name: string }[];
+  vote_average?: number;
   credits: { cast: TmdbCastMember[] };
 };
 
@@ -165,6 +169,11 @@ export function createTmdbClient(options: ClientOptions = {}) {
 export type TmdbClient = ReturnType<typeof createTmdbClient>;
 
 export const tmdb = createTmdbClient();
+
+/** TMDB reports 0 when nobody has voted yet; that's stored as no rating. */
+export function toRating(voteAverage: number | undefined): number | null {
+  return voteAverage ? voteAverage : null;
+}
 
 export function posterUrl(path: string | null, size: "w92" | "w185" | "w342" | "w500" = "w342") {
   return path ? `${IMAGE_BASE}/${size}${path}` : null;

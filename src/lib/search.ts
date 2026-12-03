@@ -1,11 +1,12 @@
 import { isReleased, localToday, yearOf } from "./dates";
-import { tmdb, type TmdbClient } from "./tmdb";
+import { tmdb, toRating, type TmdbClient } from "./tmdb";
 
 export type SearchResult = {
   tmdbId: number;
   title: string;
   year: number | null;
   posterPath: string | null;
+  rating: number | null;
 };
 
 const CACHE_TTL_MS = 60 * 60 * 1000;
@@ -32,6 +33,7 @@ export async function searchMovies(query: string, options: Options = {}): Promis
       title: m.title,
       year: yearOf(m.release_date),
       posterPath: m.poster_path,
+      rating: toRating(m.vote_average),
       date: m.release_date,
     })),
   );
@@ -45,6 +47,7 @@ export async function searchTv(query: string, options: Options = {}): Promise<Se
       title: s.name,
       year: yearOf(s.first_air_date),
       posterPath: s.poster_path,
+      rating: toRating(s.vote_average),
       date: s.first_air_date,
     })),
   );
@@ -74,7 +77,7 @@ async function cachedSearch(
   return entry.results
     .filter((r) => isReleased(r.date, today))
     .slice(0, MAX_RESULTS)
-    .map(({ tmdbId, title, year, posterPath }) => ({ tmdbId, title, year, posterPath }));
+    .map(({ tmdbId, title, year, posterPath, rating }) => ({ tmdbId, title, year, posterPath, rating }));
 }
 
 export function clearSearchCache(): void {

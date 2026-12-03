@@ -1,7 +1,7 @@
 import type { Db } from "./db";
 import { yearOf } from "./dates";
 import { saveShow, type EpisodeInput } from "./shows";
-import { MAX_APPENDED_SEASONS, tmdb, type TmdbClient, type TmdbSeason } from "./tmdb";
+import { MAX_APPENDED_SEASONS, tmdb, toRating, type TmdbClient, type TmdbSeason } from "./tmdb";
 
 const FIRST_SEASONS = Array.from({ length: MAX_APPENDED_SEASONS }, (_, i) => i + 1);
 
@@ -28,6 +28,7 @@ export async function importShow(db: Db, tmdbId: number, client: TmdbClient = tm
       posterPath: show.poster_path,
       tmdbStatus: show.status ?? null,
       lastEpisodeTmdbId: show.last_episode_to_air?.id ?? null,
+      rating: toRating(show.vote_average),
     },
     seasons.flatMap(toEpisodes),
   );

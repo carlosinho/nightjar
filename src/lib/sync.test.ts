@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_USER_ID as USER, openDb, type Db } from "./db";
+import { addMovieToWatchlist, getMovieDetail, saveMovieDetails } from "./movies";
 import { addShowToWatchlist, getShowWatchlist, setEpisodesWatched } from "./shows";
 import { getLastSyncAt, isSyncDue, showsToSync, syncAll, syncShow, SYNC_INTERVAL_MS } from "./sync";
-import type { TmdbClient, TmdbSeason, TmdbShowWithSeasons } from "./tmdb";
+import type { TmdbClient, TmdbMovie, TmdbSeason, TmdbShowWithSeasons } from "./tmdb";
 import { importShow } from "./tv-import";
 
 const TODAY = "2026-10-21";
@@ -33,6 +34,7 @@ function fakeTmdb() {
       first_air_date: "2020-01-01",
       poster_path: null,
       status: show.status,
+      vote_average: 7.5,
       number_of_seasons: show.seasons.size,
       seasons: [...show.seasons.keys()].map((n) => ({ season_number: n, episode_count: 0, air_date: null })),
       last_episode_to_air: null,
@@ -40,9 +42,20 @@ function fakeTmdb() {
     };
   });
   const getSeasons = vi.fn(async (tmdbId: number, requested: number[]) => pick(tmdbId, requested));
-  const client = { getShow, getSeasons } as unknown as TmdbClient;
+  const getMovie = vi.fn(
+    async (tmdbId: number): Promise<TmdbMovie> => ({
+      id: tmdbId,
+      title: `Movie ${tmdbId}`,
+      overview: null,
+      runtime: 100,
+      genres: [],
+      vote_average: 6.9,
+      credits: { cast: [] },
+    }),
+  );
+  const client = { getShow, getSeasons, getMovie } as unknown as TmdbClient;
   const calls = () => getShow.mock.calls.length + getSeasons.mock.calls.length;
-  return { shows, client, getShow, getSeasons, calls };
+  return { shows, client, getShow, getSeasons, getMovie, calls };
 }
 
 let db: Db;
@@ -111,7 +124,7 @@ describe("syncShow", () => {
     tmdb.shows.get(1)!.status = "Ended";
     await syncShow(db, 1, tmdb.client);
 
-    expect(db.prepare("SELECT tmdb_status FROM shows").pluck().get()).toBe("Ended");
+    expect(db.prepare("SELECT tmdb_status, rating FROM shows").get()).toEqual({ tmdb_status: "Ended", rating: 7.5 });
   });
 });
 
@@ -142,9 +155,27 @@ describe("syncAll", () => {
 
     const result = await syncAll(db, { client: tmdb.client, now: 5000 });
 
-    expect(result).toEqual({ checked: 2, failed: 0, newEpisodes: 1 });
+    expect(result).toEqual({ checked: 2, movies: 0, failed: 0, newEpisodes: 1 });
     expect(tmdb.calls()).toBe(2);
     expect(getLastSyncAt(db)).toBe(5000);
+  });
+
+  it("fetches details and rating once for movies that have neither", async () => {
+    const rated = addMovieToWatchlist(db, USER, { tmdbId: 1, title: "Rated", releaseYear: 2020, posterPath: null, rating: 8 });
+    const unrated = addMovieToWatchlist(db, USER, { tmdbId: 2, title: "New", releaseYear: 2020, posterPath: null, rating: null });
+    const fetched = addMovieToWatchlist(db, USER, { tmdbId: 3, title: "Seen", releaseYear: 2020, posterPath: null, rating: null });
+    saveMovieDetails(db, fetched, { overview: null, runtime: null, genres: [], cast: [] }, null);
+
+    const result = await syncAll(db, { client: tmdb.client, now: 5000 });
+
+    expect(result).toMatchObject({ movies: 1, failed: 0 });
+    expect(tmdb.getMovie).toHaveBeenCalledTimes(1);
+    expect(tmdb.getMovie).toHaveBeenCalledWith(2);
+    expect(getMovieDetail(db, USER, unrated)).toMatchObject({ rating: 6.9, details: { runtime: 100 } });
+    expect(getMovieDetail(db, USER, rated)?.details).toBeNull();
+
+    await syncAll(db, { client: tmdb.client, now: 5000 + SYNC_INTERVAL_MS });
+    expect(tmdb.getMovie).toHaveBeenCalledTimes(1);
   });
 
   it("carries on past a failing show", async () => {

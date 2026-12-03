@@ -3,22 +3,43 @@
 /* `dark:` follows the `.dark` class on <html>, set by the theme script in layout.tsx. */
 @custom-variant dark (&:where(.dark, .dark *));
 
+/*
+ * Colour tokens, redefined under `.dark`. Use them as Tailwind colours
+ * (`bg-surface`, `text-muted`, `border-line`, `bg-accent`…) so most markup
+ * needs no `dark:` pair. Neutral zinc greys; `accent` is near-black in light
+ * mode and near-white in dark, with `text-background` on top of it.
+ */
 :root {
   --background: #ffffff;
   --foreground: #171717;
-}
-
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --surface: #ffffff;
+  --surface-muted: #f4f4f5; /* zinc-100 */
+  --line: #e4e4e7; /* zinc-200 */
+  --muted: #71717a; /* zinc-500 */
+  --accent: #18181b; /* zinc-900 */
 }
 
 .dark {
   --background: #0a0a0a;
   --foreground: #ededed;
+  --surface: #18181b; /* zinc-900 */
+  --surface-muted: #27272a; /* zinc-800 */
+  --line: #27272a; /* zinc-800 */
+  --muted: #a1a1aa; /* zinc-400 */
+  --accent: #f4f4f5; /* zinc-100 */
   color-scheme: dark;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-surface: var(--surface);
+  --color-surface-muted: var(--surface-muted);
+  --color-line: var(--line);
+  --color-muted: var(--muted);
+  --color-accent: var(--accent);
+  --font-sans: var(--font-geist-sans);
+  --font-mono: var(--font-geist-mono);
 }
 
 body {

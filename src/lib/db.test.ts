@@ -50,6 +50,24 @@ describe("database", () => {
     expect(db.prepare("SELECT count(*) FROM users").pluck().get()).toBe(1);
   });
 
+  it("makes existing shows and movies refetch once, at the next startup, to fill in their rating", () => {
+    const db = openDb(":memory:");
+    db.pragma("user_version = 2");
+    db.exec("ALTER TABLE shows DROP COLUMN rating; ALTER TABLE movies DROP COLUMN rating;");
+    db.prepare("INSERT INTO shows (tmdb_id, name, synced_at) VALUES (1, 'Show', datetime('now'))").run();
+    db.prepare("INSERT INTO movies (tmdb_id, title, details_fetched_at) VALUES (2, 'Movie', datetime('now'))").run();
+    db.prepare("INSERT INTO app_state (key, value) VALUES ('last_sync_at', '5000')").run();
+
+    migrate(db);
+
+    expect(db.prepare("SELECT synced_at, rating FROM shows").get()).toEqual({ synced_at: null, rating: null });
+    expect(db.prepare("SELECT details_fetched_at, rating FROM movies").get()).toEqual({
+      details_fetched_at: null,
+      rating: null,
+    });
+    expect(db.prepare("SELECT count(*) FROM app_state WHERE key = 'last_sync_at'").pluck().get()).toBe(0);
+  });
+
   it("enforces foreign keys", () => {
     const db = openDb(":memory:");
 

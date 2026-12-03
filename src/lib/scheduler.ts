@@ -32,6 +32,7 @@ export function logResult(result: SyncResult | null): void {
     console.log("[sync] skipped: another sync is running");
     return;
   }
+  const movies = result.movies ? `, fetched ${result.movies} movies` : "";
   const failed = result.failed ? `, ${result.failed} failed` : "";
-  console.log(`[sync] checked ${result.checked} shows, ${result.newEpisodes} new episodes${failed}`);
+  console.log(`[sync] checked ${result.checked} shows, ${result.newEpisodes} new episodes${movies}${failed}`);
 }

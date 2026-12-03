@@ -7,6 +7,8 @@ export type ShowInput = {
   posterPath: string | null;
   tmdbStatus: string | null;
   lastEpisodeTmdbId: number | null;
+  /** TMDB user rating, 0–10; null when nobody has voted. */
+  rating: number | null;
 };
 
 export type EpisodeInput = {
@@ -25,6 +27,7 @@ export type WatchlistShow = {
   name: string;
   firstAirYear: number | null;
   posterPath: string | null;
+  rating: number | null;
   releasedCount: number;
   watchedCount: number;
   next: NextEpisode | null;
@@ -39,16 +42,24 @@ export function saveShow(db: Db, show: ShowInput, episodes: EpisodeInput[]): num
   return db.transaction(() => {
     const showId = db
       .prepare(
-        `INSERT INTO shows (tmdb_id, name, first_air_year, poster_path, tmdb_status, last_episode_tmdb_id, synced_at)
-         VALUES (?, ?, ?, ?, ?, ?, datetime('now'))
+        `INSERT INTO shows (tmdb_id, name, first_air_year, poster_path, tmdb_status, last_episode_tmdb_id, rating, synced_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now'))
          ON CONFLICT (tmdb_id) DO UPDATE SET
            name = excluded.name, first_air_year = excluded.first_air_year, poster_path = excluded.poster_path,
            tmdb_status = excluded.tmdb_status, last_episode_tmdb_id = excluded.last_episode_tmdb_id,
-           synced_at = excluded.synced_at
+           rating = excluded.rating, synced_at = excluded.synced_at
          RETURNING id`,
       )
       .pluck()
-      .get(show.tmdbId, show.name, show.firstAirYear, show.posterPath, show.tmdbStatus, show.lastEpisodeTmdbId) as number;
+      .get(
+        show.tmdbId,
+        show.name,
+        show.firstAirYear,
+        show.posterPath,
+        show.tmdbStatus,
+        show.lastEpisodeTmdbId,
+        show.rating,
+      ) as number;
 
     // Episodes are matched on TMDB's id, so renumbering upstream keeps watch history.
     // Episodes TMDB stops listing are kept rather than deleted, for the same reason.
@@ -97,7 +108,7 @@ const SHOW_PROGRESS_SQL = `
            row_number() OVER (PARTITION BY show_id ORDER BY season, number) AS rn
     FROM released WHERE NOT watched
   )
-  SELECT s.id, s.tmdb_id AS tmdbId, s.name, s.first_air_year AS firstAirYear, s.poster_path AS posterPath,
+  SELECT s.id, s.tmdb_id AS tmdbId, s.name, s.first_air_year AS firstAirYear, s.poster_path AS posterPath, s.rating,
          (SELECT count(*) FROM released r WHERE r.show_id = s.id) AS releasedCount,
          (SELECT count(*) FROM released r WHERE r.show_id = s.id AND r.watched) AS watchedCount,
          n.id AS nextEpisodeId, n.season AS nextSeason, n.number AS nextNumber,
@@ -127,6 +138,7 @@ function toWatchlistShow(row: ProgressRow): WatchlistShow {
     name: row.name,
     firstAirYear: row.firstAirYear,
     posterPath: row.posterPath,
+    rating: row.rating,
     releasedCount: row.releasedCount,
     watchedCount: row.watchedCount,
     next:

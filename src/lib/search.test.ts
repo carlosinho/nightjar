@@ -3,8 +3,8 @@ import { clearSearchCache, normaliseQuery, searchMovies, searchTv } from "./sear
 import type { TmdbClient } from "./tmdb";
 
 const movieResults = [
-  { id: 1, title: "Street Fighter", release_date: "2026-10-16", poster_path: "/a.jpg" },
-  { id: 2, title: "Street Fighter", release_date: "1994-12-23", poster_path: "/b.jpg" },
+  { id: 1, title: "Street Fighter", release_date: "2026-10-16", poster_path: "/a.jpg", vote_average: 6.4 },
+  { id: 2, title: "Street Fighter", release_date: "1994-12-23", poster_path: "/b.jpg", vote_average: 0 },
   { id: 3, title: "Street Fighter 7", release_date: "2028-01-01", poster_path: null },
   { id: 4, title: "Street Fighter: Undated", release_date: "", poster_path: null },
 ];
@@ -16,21 +16,21 @@ function fakeClient(results: unknown[] = movieResults) {
 }
 
 const tvResults = [
-  { id: 10, name: "Severance", first_air_date: "2022-02-17", poster_path: "/s.jpg" },
+  { id: 10, name: "Severance", first_air_date: "2022-02-17", poster_path: "/s.jpg", vote_average: 8.4 },
   { id: 11, name: "Severance: Next", first_air_date: "2027-01-01", poster_path: null },
 ];
 
 beforeEach(() => clearSearchCache());
 
 describe("searchMovies", () => {
-  it("returns released movies with their year, in TMDB order", async () => {
+  it("returns released movies with their year and rating, in TMDB order (0 votes is no rating)", async () => {
     const { client } = fakeClient();
 
     const results = await searchMovies("street fighter", { client, today: "2026-10-21" });
 
     expect(results).toEqual([
-      { tmdbId: 1, title: "Street Fighter", year: 2026, posterPath: "/a.jpg" },
-      { tmdbId: 2, title: "Street Fighter", year: 1994, posterPath: "/b.jpg" },
+      { tmdbId: 1, title: "Street Fighter", year: 2026, posterPath: "/a.jpg", rating: 6.4 },
+      { tmdbId: 2, title: "Street Fighter", year: 1994, posterPath: "/b.jpg", rating: null },
     ]);
   });
 
@@ -93,7 +93,7 @@ describe("searchTv", () => {
 
     const results = await searchTv("severance", { client, today: "2026-10-21" });
 
-    expect(results).toEqual([{ tmdbId: 10, title: "Severance", year: 2022, posterPath: "/s.jpg" }]);
+    expect(results).toEqual([{ tmdbId: 10, title: "Severance", year: 2022, posterPath: "/s.jpg", rating: 8.4 }]);
     expect(api).toHaveBeenCalledWith("severance");
   });
 

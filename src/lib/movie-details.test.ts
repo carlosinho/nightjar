@@ -13,6 +13,7 @@ const tmdbMovie: TmdbMovie = {
     { id: 28, name: "Action" },
     { id: 878, name: "Science Fiction" },
   ],
+  vote_average: 8.2,
   credits: {
     cast: [
       { name: "Laurence Fishburne", character: "Morpheus", order: 1 },
@@ -31,7 +32,7 @@ let db: Db;
 let movieId: number;
 beforeEach(() => {
   db = openDb(":memory:");
-  movieId = addMovieToWatchlist(db, USER, { tmdbId: 603, title: "The Matrix", releaseYear: 1999, posterPath: null });
+  movieId = addMovieToWatchlist(db, USER, { tmdbId: 603, title: "The Matrix", releaseYear: 1999, posterPath: null, rating: null });
 });
 
 const detail = () => getMovieDetail(db, USER, movieId)!;
@@ -56,6 +57,7 @@ describe("ensureMovieDetails", () => {
       ],
     });
     expect(second).toEqual(first);
+    expect(detail().rating).toBe(8.2);
   });
 
   it(`keeps only the top ${CAST_LIMIT} billed actors and treats empty values as missing`, async () => {
