@@ -35,12 +35,9 @@ Working roadmap and to-do list for Nightjar. For what the app does see [README.m
   - Fiery Palette: #5F0F40, #9A031E, #FB8B24, #E36414, #0F4C5C
   - Crimson Hues: #250902, #38040E, #640D14, #800E13, #AD2831
   - Princeton Red: #220901, #621708, #941b0c, #bc3908, #f6aa1c
-- [ ] Additions to top 5.
-  - Right now, the top 5 box up top displays ratings all time - from the whole database. Let's add some more "top 5" displays there.
-  - Let's keep the current top 5, label: Top 5 All Time
-  - For each decade where we have at least 5 movies/shows on the to watch list, let's have an individual top 5. Something like "Top 5 of the 80s" and so on. Basically just movies released in that decade or shows that started in that decade.
-  - The top 5s should rotate like that "from your list" card - meaning random on load.
-  - The top 5 should be a dropdown - so that one random is chosen but the user can switch to a different one.
+- [x] **Additions to top 5** - On the dashboard, `/tv` and `/movies`: **Top 5 All Time** plus **Top 5 of the 80s** / **of the 2010s** for every decade with at least five titles that can appear in a Top 5 (rated; shows with a released episode left). Movies by release year, shows by first air year. A random list on every load, switched with a `<select>` that replaces the heading (`TopPicksSwitcher`, the only new client code); all rows rendered on the server.
+- [ ] Version tracking/source of truth
+- [ ] TBD
 
 ### Backlog / Future
 Recorded ideas, not commitments (previously "Not implemented" in ARCHITECTURE.md):

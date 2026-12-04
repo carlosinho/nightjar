@@ -7,7 +7,6 @@ import { SubmitButton } from "@/components/submit-button";
 import { showPick, TopPicks } from "@/components/top-picks";
 import { localToday } from "@/lib/dates";
 import { DEFAULT_USER_ID, getDb } from "@/lib/db";
-import { topRated } from "@/lib/ratings";
 import { searchTv } from "@/lib/search";
 import { getShowWatchlist, watchlistShowTmdbIds } from "@/lib/shows";
 import { getLastSyncAt } from "@/lib/sync";
@@ -87,7 +86,7 @@ async function Watchlist() {
 
   return (
     <>
-      <TopPicks picks={topRated(toWatch.filter((show) => show.next !== null).map(showPick))} />
+      <TopPicks picks={toWatch.filter((show) => show.next !== null).map(showPick)} />
       <ShowGrid title="To watch" shows={toWatch} empty="Nothing to watch. Search above to add a show." />
       <ShowGrid title="Watched" shows={watched} empty="No shows you're caught up on yet." />
     </>

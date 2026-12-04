@@ -11,7 +11,6 @@ import { moviePick, showPick, TopPicks } from "@/components/top-picks";
 import { localToday } from "@/lib/dates";
 import { DEFAULT_USER_ID, getDb, type Db } from "@/lib/db";
 import { formatRuntime, getMovieDetail, getMovieWatchlist, type WatchlistMovie } from "@/lib/movies";
-import { topRated } from "@/lib/ratings";
 import { episodeCode, getShowDetail, getShowWatchlist, type WatchlistShow } from "@/lib/shows";
 import { tmdbMovieUrl, tmdbShowUrl } from "@/lib/tmdb";
 
@@ -34,7 +33,7 @@ async function ToWatch() {
   const shows = getShowWatchlist(db, DEFAULT_USER_ID, today).toWatch;
   const movies = getMovieWatchlist(db, DEFAULT_USER_ID).toWatch;
   // Shows with nothing released yet can't be watched next.
-  const picks = topRated([...shows.filter((show) => show.next !== null).map(showPick), ...movies.map(moviePick)]);
+  const picks = [...shows.filter((show) => show.next !== null).map(showPick), ...movies.map(moviePick)];
 
   return (
     <>

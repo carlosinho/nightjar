@@ -19,7 +19,7 @@ Explicitly out of scope: calendars, "new since you last looked" views, where-to-
 
 - Everything still to watch in one place: a banner, a **Top 5** row, then TV shows, then movies, each grid in the same order as on its panel. Watched items stay on the panels.
 - The banner features a random show or movie from your To watch list, different on every visit, over its backdrop, with its stored details: year, TMDB rating and overview, plus seasons and progress for shows, or running time and genres for movies (once fetched). It links to the item's page and to TMDB. Home never calls TMDB itself.
-- **Top 5** is a horizontally scrolling, numbered row of the five highest-rated things to watch by TMDB user rating, shows and movies mixed. Shows count only if they have a released episode left to watch, and unrated titles are left out. The row is hidden when nothing qualifies.
+- **Top 5** is a horizontally scrolling, numbered row of the five highest-rated things to watch by TMDB user rating, shows and movies mixed. Shows count only if they have a released episode left to watch, and unrated titles are left out. The row is hidden when nothing qualifies. Besides **Top 5 All Time** there's a **Top 5 of the 80s**, **of the 2010s** and so on for every decade with at least five such titles (movies by release year, shows by the year they started). One of the lists is picked at random on every visit, and the heading itself is a dropdown to switch between them. The same applies to the Top 5 rows on the TV shows and Movies panels.
 - Every card shows `SERIES · 2008` or `MOVIE · 1994` and the TMDB rating (`★ 8.4`).
 - Movie cards keep their **Watched** checkbox; episodes are marked on the show page. Searching and removing happen on the panels, which the section headings link to.
 - The **Nightjar** name and logo in the header link here.
@@ -187,7 +187,7 @@ src/
     tv/page.tsx             TV search + watchlist + "Check now"
     tv/[showId]/page.tsx    show page with the episode checklist
     tv/actions.ts           TV Server Actions
-  components/               nav tabs, theme toggle, colour theme dropdown, poster, show and movie grids, Top 5 row, hero banner with backdrop and breadcrumb (also used for the home banner), cast list, section heading, chip, debounced search box, search results, submit button, watched checkbox, remove button with confirmation dialog
+  components/               nav tabs, theme toggle, colour theme dropdown, poster, show and movie grids, Top 5 row with its decade dropdown, hero banner with backdrop and breadcrumb (also used for the home banner), cast list, section heading, chip, debounced search box, search results, submit button, watched checkbox, remove button with confirmation dialog
   lib/
     db.ts, schema.ts        SQLite connection and append-only migrations
     tmdb.ts                 TMDB client
@@ -196,7 +196,7 @@ src/
     tv-import.ts            downloads a show with all its episodes
     movie-details.ts        fetches a movie's page details once
     show-details.ts         fetches a show's cast once
-    ratings.ts              Top 5 selection and rating formatting
+    ratings.ts              Top 5 and per-decade list selection, rating formatting
     sync.ts, scheduler.ts   daily new-episode check
     dates.ts, validate.ts   date helpers, Server Action argument checks
     *.test.ts               Vitest tests

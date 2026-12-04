@@ -6,7 +6,6 @@ import { SearchResultList } from "@/components/search-result-list";
 import { moviePick, TopPicks } from "@/components/top-picks";
 import { DEFAULT_USER_ID, getDb } from "@/lib/db";
 import { getMovieWatchlist, watchlistMovieTmdbIds } from "@/lib/movies";
-import { topRated } from "@/lib/ratings";
 import { searchMovies } from "@/lib/search";
 import { addMovie } from "./actions";
 
@@ -73,7 +72,7 @@ async function Watchlist() {
 
   return (
     <>
-      <TopPicks picks={topRated(toWatch.map(moviePick))} />
+      <TopPicks picks={toWatch.map(moviePick)} />
       <MovieGrid title="To watch" movies={toWatch} empty="Nothing to watch. Search above to add a movie." />
       <MovieGrid title="Watched" movies={watched} empty="Nothing watched yet." />
     </>
