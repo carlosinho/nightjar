@@ -30,13 +30,17 @@ Working roadmap and to-do list for Nightjar. For what the app does see [README.m
   - [x] **Phase A: UI only** - colour tokens (neutral zinc palette, no gradients) in both themes, wider layout, chips, poster cards with Next badge and progress bar, hero headers with a blurred poster background and breadcrumbs on movie and show pages, season cards, cast cards.
   - [x] **Phase A fixes** - gradients removed, show cards lose their **Watched S2E04** button (episodes are marked on the show page), grids back on the dashboard. The dashboard banner now features a random To watch item with its stored details and no quick-mark button. New numbered **Top 5** row by TMDB rating on the dashboard (shows and movies mixed), `/tv` and `/movies`; ratings on every card and page header. Migration 3 adds `rating`; existing shows and movies are backfilled by a sync at the next startup (1 call each, once).
   - [x] **Phase B: richer data** - migration 4. Backdrops behind the home, movie and show headers (movies from the search result and details fetch, shows from import/sync; 0 extra calls). Movies: tagline, original language, directors and writers from the details call already made, cast photos. Shows: overview, tagline, genres, creators and status from import/sync (0 extra calls); cast with photos from `aggregate_credits` on the first show-page visit (1 call per show). The daily sync now fetches details for every movie that doesn't have them (1 call per movie, once), instead of waiting for its page to be opened. Existing rows are backfilled by a sync at the next startup.
-- [ ] Add color themes.
-  - Let's have a theme switcher somewhere. Also include 4 themes:
-    - The current one ("Default")
-    - Fiery Palette: #5F0F40, #9A031E, #FB8B24, #E36414, #0F4C5C
-    - Crimson Hues: #250902, #38040E, #640D14, #800E13, #AD2831
-    - Princeton Red: #220901, #621708, #941b0c, #bc3908, #f6aa1c
-  - Each theme should have both light and dark mode. Find a good combination of the colors given to act as backgrounds, accent, etc. You can also include lighter hues for backgrounds in light mode or adapt to even darker for dark theme backgrounds. 
+- [x] **Add color themes** - Palette `<select>` in the header (a palette icon below `sm`, where the "Nightjar" name is hidden to make room), independent of the light/dark toggle. Four palettes (Default, Fiery Palette, Crimson Hues, Princeton Red), each with light and dark variants, as CSS-variable overrides under `data-palette` on `<html>`; set pre-paint by the theme script from `localStorage`. All text/accent pairs meet WCAG AA.
+  - The current one ("Default")
+  - Fiery Palette: #5F0F40, #9A031E, #FB8B24, #E36414, #0F4C5C
+  - Crimson Hues: #250902, #38040E, #640D14, #800E13, #AD2831
+  - Princeton Red: #220901, #621708, #941b0c, #bc3908, #f6aa1c
+- [ ] Additions to top 5.
+  - Right now, the top 5 box up top displays ratings all time - from the whole database. Let's add some more "top 5" displays there.
+  - Let's keep the current top 5, label: Top 5 All Time
+  - For each decade where we have at least 5 movies/shows on the to watch list, let's have an individual top 5. Something like "Top 5 of the 80s" and so on. Basically just movies released in that decade or shows that started in that decade.
+  - The top 5s should rotate like that "from your list" card - meaning random on load.
+  - The top 5 should be a dropdown - so that one random is chosen but the user can switch to a different one.
 
 ### Backlog / Future
 Recorded ideas, not commitments (previously "Not implemented" in ARCHITECTURE.md):

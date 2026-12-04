@@ -4,6 +4,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { Suspense } from "react";
 import { Nav, NavLinks } from "@/components/nav";
+import { PaletteSelect } from "@/components/palette-select";
 import { themeScript } from "@/components/theme";
 import { ThemeToggle } from "@/components/theme-toggle";
 import logo from "./icon.png";
@@ -39,12 +40,13 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
           <div className="mx-auto flex w-full max-w-7xl items-center justify-between px-4 py-3">
             <Link href="/" className="flex items-center gap-2 text-lg font-bold tracking-tight">
               <Image src={logo} alt="" width={40} height={40} loading="eager" />
-              Nightjar
+              <span className="sr-only sm:not-sr-only">Nightjar</span>
             </Link>
             <div className="flex items-center gap-1">
               <Suspense fallback={<NavLinks />}>
                 <Nav />
               </Suspense>
+              <PaletteSelect />
               <ThemeToggle />
             </div>
           </div>

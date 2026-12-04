@@ -1,14 +1,7 @@
 "use client";
 
 import { useLayoutEffect } from "react";
-import { THEME_KEY } from "./theme";
-
-/** Same rule as `themeScript`, for when React resets <html> (Strict Mode's dev remount). */
-function applyStoredTheme() {
-  const stored = localStorage.getItem(THEME_KEY);
-  const dark = stored === "dark" || (!stored && matchMedia("(prefers-color-scheme: dark)").matches);
-  document.documentElement.classList.toggle("dark", dark);
-}
+import { applyStoredTheme, THEME_KEY } from "./theme";
 
 /** Switches between light and dark and remembers the choice. The icon follows the `dark:` variant, so it needs no state. */
 export function ThemeToggle() {

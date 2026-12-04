@@ -4,10 +4,12 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 /*
- * Colour tokens, redefined under `.dark`. Use them as Tailwind colours
+ * Colour tokens, redefined under `.dark` and per palette (`data-palette` on
+ * <html>, see components/theme.ts). Use them as Tailwind colours
  * (`bg-surface`, `text-muted`, `border-line`, `bg-accent`…) so most markup
- * needs no `dark:` pair. Neutral zinc greys; `accent` is near-black in light
- * mode and near-white in dark, with `text-background` on top of it.
+ * needs no `dark:` pair. The default palette is neutral zinc greys. In every
+ * palette `accent` is dark in light mode and light in dark mode, with
+ * `text-background` on top of it, so it must contrast with `--background`.
  */
 :root {
   --background: #ffffff;
@@ -28,6 +30,69 @@
   --muted: #a1a1aa; /* zinc-400 */
   --accent: #f4f4f5; /* zinc-100 */
   color-scheme: dark;
+}
+
+/* Fiery Palette: #5F0F40 #9A031E #FB8B24 #E36414 #0F4C5C */
+[data-palette="fiery"] {
+  --background: #fffaf5;
+  --foreground: #2a0a1d;
+  --surface: #ffffff;
+  --surface-muted: #fdeede;
+  --line: #f5d9c0;
+  --muted: #6e4a5e;
+  --accent: #9a031e;
+}
+
+[data-palette="fiery"].dark {
+  --background: #081a20;
+  --foreground: #fdf3ea;
+  --surface: #0f2c35;
+  --surface-muted: #143a45;
+  --line: #1d4a57;
+  --muted: #a9c2c8;
+  --accent: #fb8b24;
+}
+
+/* Crimson Hues: #250902 #38040E #640D14 #800E13 #AD2831 */
+[data-palette="crimson"] {
+  --background: #fdf6f5;
+  --foreground: #250902;
+  --surface: #ffffff;
+  --surface-muted: #f8e8e7;
+  --line: #efd3d1;
+  --muted: #7a4a4d;
+  --accent: #800e13;
+}
+
+[data-palette="crimson"].dark {
+  --background: #140401;
+  --foreground: #f8eceb;
+  --surface: #250902;
+  --surface-muted: #38040e;
+  --line: #4a0d16;
+  --muted: #c9a3a5;
+  --accent: #e0646b;
+}
+
+/* Princeton Red: #220901 #621708 #941b0c #bc3908 #f6aa1c */
+[data-palette="princeton"] {
+  --background: #fffbf2;
+  --foreground: #220901;
+  --surface: #ffffff;
+  --surface-muted: #fdf0d5;
+  --line: #f3dcb0;
+  --muted: #7a5a45;
+  --accent: #941b0c;
+}
+
+[data-palette="princeton"].dark {
+  --background: #140500;
+  --foreground: #fbf1e0;
+  --surface: #220901;
+  --surface-muted: #3a1004;
+  --line: #4d1a0a;
+  --muted: #d0b08f;
+  --accent: #f6aa1c;
 }
 
 @theme inline {

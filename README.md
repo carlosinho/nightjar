@@ -24,6 +24,7 @@ Explicitly out of scope: calendars, "new since you last looked" views, where-to-
 - Movie cards keep their **Watched** checkbox; episodes are marked on the show page. Searching and removing happen on the panels, which the section headings link to.
 - The **Nightjar** name and logo in the header link here.
 - The sun/moon button in the header switches between light and dark. Until you pick one, the theme follows your OS setting; the choice is remembered in this browser.
+- The colour theme dropdown next to it picks one of four palettes: **Default** (neutral greys), **Fiery Palette**, **Crimson Hues** and **Princeton Red**. Each has a light and a dark variant, so it combines with the sun/moon button. On narrow screens the dropdown shows as a palette icon and the header shows only the logo, without the name. The choice is remembered in this browser.
 
 ### Movies (`/movies`)
 
@@ -175,7 +176,7 @@ Arguments and behaviour are documented in [ARCHITECTURE.md](ARCHITECTURE.md#rout
 src/
   instrumentation.ts        starts the daily-check scheduler when the server boots
   app/
-    layout.tsx              header with logo + name (links to /), TV shows / Movies tabs, theme toggle, TMDB attribution footer
+    layout.tsx              header with logo + name (name hidden on narrow screens; links to /), TV shows / Movies tabs, colour theme dropdown, theme toggle, TMDB attribution footer
     page.tsx                dashboard: to-watch shows and movies
     icon.png                logo, also used as the favicon
     error.tsx               error boundary ("Something went wrong" + Try again)
@@ -186,7 +187,7 @@ src/
     tv/page.tsx             TV search + watchlist + "Check now"
     tv/[showId]/page.tsx    show page with the episode checklist
     tv/actions.ts           TV Server Actions
-  components/               nav tabs, theme toggle, poster, show and movie grids, Top 5 row, hero banner with backdrop and breadcrumb (also used for the home banner), cast list, section heading, chip, debounced search box, search results, submit button, watched checkbox, remove button with confirmation dialog
+  components/               nav tabs, theme toggle, colour theme dropdown, poster, show and movie grids, Top 5 row, hero banner with backdrop and breadcrumb (also used for the home banner), cast list, section heading, chip, debounced search box, search results, submit button, watched checkbox, remove button with confirmation dialog
   lib/
     db.ts, schema.ts        SQLite connection and append-only migrations
     tmdb.ts                 TMDB client
