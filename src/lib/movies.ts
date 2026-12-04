@@ -160,9 +160,9 @@ export function parseList(json: string | null): string[] {
   return JSON.parse(json ?? "[]");
 }
 
-/** Cast saved before photos were stored has no `profilePath`. */
+/** JSON cast column; NULL reads as empty. */
 export function parseCast(json: string | null): CastMember[] {
-  return (JSON.parse(json ?? "[]") as CastMember[]).map((member) => ({ ...member, profilePath: member.profilePath ?? null }));
+  return JSON.parse(json ?? "[]");
 }
 
 /** Saves the movie page details, plus the rating and backdrop that come with them. */
@@ -194,7 +194,7 @@ export function saveMovieDetails(
 
 /**
  * Watchlisted movies whose details haven't been fetched: added since the last sync
- * (and not opened yet), or from before migrations 3 and 4. The daily sync fetches
+ * and not opened yet. The daily sync fetches
  * each once, so movie pages and the home banner rarely need TMDB.
  */
 export function moviesToFetch(db: Db): { id: number; tmdbId: number }[] {

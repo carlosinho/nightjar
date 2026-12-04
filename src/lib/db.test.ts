@@ -1,18 +1,9 @@
-import Database from "better-sqlite3";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { DEFAULT_USER_ID, migrate, openDb } from "./db";
 import { migrations } from "./schema";
-
-/** A database with only the first `version` migrations applied, as an older install would have. */
-function migratedTo(version: number) {
-  const db = new Database(":memory:");
-  for (const migration of migrations.slice(0, version)) db.exec(migration);
-  db.pragma(`user_version = ${version}`);
-  return db;
-}
 
 describe("database", () => {
   it("creates the schema and seeds the default user", () => {
@@ -57,29 +48,6 @@ describe("database", () => {
 
     expect(() => migrate(db)).not.toThrow();
     expect(db.prepare("SELECT count(*) FROM users").pluck().get()).toBe(1);
-  });
-
-  it("makes existing shows and movies refetch once, at the next startup, to fill in new columns", () => {
-    for (const version of [2, 3]) {
-      const db = migratedTo(version);
-      db.prepare("INSERT INTO shows (tmdb_id, name, synced_at) VALUES (1, 'Show', datetime('now'))").run();
-      db.prepare("INSERT INTO movies (tmdb_id, title, details_fetched_at) VALUES (2, 'Movie', datetime('now'))").run();
-      db.prepare("INSERT INTO app_state (key, value) VALUES ('last_sync_at', '5000')").run();
-
-      migrate(db);
-
-      expect(db.prepare("SELECT synced_at, rating, backdrop_path, cast_fetched_at FROM shows").get()).toEqual({
-        synced_at: null,
-        rating: null,
-        backdrop_path: null,
-        cast_fetched_at: null,
-      });
-      expect(db.prepare("SELECT details_fetched_at, backdrop_path FROM movies").get()).toEqual({
-        details_fetched_at: null,
-        backdrop_path: null,
-      });
-      expect(db.prepare("SELECT count(*) FROM app_state WHERE key = 'last_sync_at'").pluck().get()).toBe(0);
-    }
   });
 
   it("enforces foreign keys", () => {

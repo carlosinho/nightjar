@@ -54,11 +54,11 @@ app_state (key/value)
 
 ### users
 
-`id`, `name`, `created_at`. Migration 1 seeds `(1, 'me')`. Nothing reads `name`. The table exists so that every user-owned row already has a valid `user_id` foreign key if authentication is added. It plays no part in authorization today.
+`id`, `name`, `created_at`. The schema seeds `(1, 'me')`. Nothing reads `name`. The table exists so that every user-owned row already has a valid `user_id` foreign key if authentication is added. It plays no part in authorization today.
 
 ### shows
 
-One row per TMDB show that has ever been added. Columns: `tmdb_id` (unique), `name`, `first_air_year`, `poster_path`, `tmdb_status` (TMDB's `status`, e.g. `Returning Series`, `In Production`, `Ended`, `Canceled`), `last_episode_tmdb_id`, `rating` (TMDB's `vote_average`, migration 3), `synced_at` (UTC, set by every `saveShow`), and from migration 4: `backdrop_path`, `overview`, `tagline`, `genres` and `creators` (JSON arrays of names), all rewritten by every import and sync from the same `/tv/{id}` response, plus `cast_members` (JSON array of `{name, character, profilePath}`) and `cast_fetched_at`, filled the first time the show's page is opened (see [Rendering the show page](#6-rendering-the-show-page)).
+One row per TMDB show that has ever been added. Columns: `tmdb_id` (unique), `name`, `first_air_year`, `poster_path`, `tmdb_status` (TMDB's `status`, e.g. `Returning Series`, `In Production`, `Ended`, `Canceled`), `last_episode_tmdb_id`, `rating` (TMDB's `vote_average`), `synced_at` (UTC, set by every `saveShow`), `backdrop_path`, `overview`, `tagline`, `genres` and `creators` (JSON arrays of names), all rewritten by every import and sync from the same `/tv/{id}` response, plus `cast_members` (JSON array of `{name, character, profilePath}`) and `cast_fetched_at`, filled the first time the show's page is opened (see [Rendering the show page](#6-rendering-the-show-page)).
 
 - `tmdb_status` and `synced_at` decide whether a show is included in the daily sync.
 - **Exception:** `last_episode_tmdb_id` is written on every import and sync, but **nothing reads it**. It was meant for detecting new episodes, but the sync design changed after the TMDB spike (see [Daily sync](#5-daily-sync)). It's kept as informational data, and the schema comment says so.
@@ -71,11 +71,9 @@ Regular-season episodes of stored shows: `tmdb_id` (unique), `show_id` (cascade 
 
 `tmdb_id` (unique), `title`, `release_year`, `poster_path`, `backdrop_path`. Only the year is stored, because the year is all the UI needs to tell films apart. The row is written from the search result the user clicked. Movies are never refreshed afterwards, except when added again from a newer search result.
 
-Migration 2 added the movie page details: `overview`, `runtime` (minutes), `genres` (JSON array of names), `cast_members` (JSON array of `{name, character}`, the top 10 billed; `cast` is an SQL keyword) and `details_fetched_at`. They're filled the first time the movie's page is opened (see [Rendering the movie page](#7-rendering-the-movie-page-0-or-1-tmdb-calls)) and never refreshed. Re-adding a movie doesn't touch them.
+The movie page details are `overview`, `runtime` (minutes), `genres` (JSON array of names), `cast_members` (JSON array of `{name, character, profilePath}`, the top 10 billed; `cast` is an SQL keyword) and `details_fetched_at`. They're filled the first time the movie's page is opened (see [Rendering the movie page](#7-rendering-the-movie-page-0-or-1-tmdb-calls)) and never refreshed. Re-adding a movie doesn't touch them.
 
-Migration 3 added `rating` to `shows` and `movies`: TMDB's `vote_average` (0–10), stored as `NULL` when TMDB reports 0 because nobody has voted (`toRating`). It's only used to show `★ 8.4` and pick the Top 5. Shows get it from every import and sync; movies from the search result they're added from, and from the details fetch, which saves it alongside the details. Migration 4 added `backdrop_path` (also written from the search result), `tagline`, `original_language` (ISO 639-1 code), `directors` and `writers` (JSON arrays of names; writers are the Writing department, at most 4). The cast JSON gained `profilePath`; older rows read it as `null` (`parseCast`).
-
-To backfill existing rows, migrations 3 and 4 each clear `shows.synced_at` (so every show is due in the next sync) and `movies.details_fetched_at` (so the next sync fetches each movie once, see [Daily sync](#5-daily-sync)), and deletes `last_sync_at` so that sync runs at the next startup instead of up to a day later.
+`rating` (on `shows` and `movies`) is TMDB's `vote_average` (0–10), stored as `NULL` when TMDB reports 0 because nobody has voted (`toRating`). It's only used to show `★ 8.4` and pick the Top 5. Shows get it from every import and sync; movies from the search result they're added from, and from the details fetch, which saves it alongside the details. The details fetch also writes `backdrop_path` (also written from the search result), `tagline`, `original_language` (ISO 639-1 code), `directors` and `writers` (JSON arrays of names; writers are the Writing department, at most 4). Cast members also carry `profilePath`.
 
 ### watchlist_shows / watchlist_movies
 
@@ -205,7 +203,7 @@ syncAll:
   - Only if TMDB lists seasons beyond `latest + 1` that weren't returned does it call `getSeasons` for them.
   - A show with no stored episodes falls back to a full `importShow`.
 - **This replaced the original plan** of comparing `last_episode_to_air` and then fetching seasons, which would have needed two calls whenever something changed. The spike confirmed that missing appended seasons are simply left out.
-- **`moviesToFetch`** picks watchlisted movies whose details haven't been fetched: ones added since the last sync and not yet opened, and every movie after migrations 3 and 4. Each costs one `GET /movie/{id}?append_to_response=credits`, which saves the page details, rating and backdrop, so each movie is fetched at most once this way. This moves a movie's one details call from its first page visit to the next sync, so movie pages and the home banner rarely need TMDB. The log line adds `fetched N movies` when there were any.
+- **`moviesToFetch`** picks watchlisted movies whose details haven't been fetched: ones added since the last sync and not yet opened. Each costs one `GET /movie/{id}?append_to_response=credits`, which saves the page details, rating and backdrop, so each movie is fetched at most once this way. This moves a movie's one details call from its first page visit to the next sync, so movie pages and the home banner rarely need TMDB. The log line adds `fetched N movies` when there were any.
 - **`newEpisodes`** in the log is the change in the total `episodes` row count. It counts newly listed episodes, including future-dated ones, not newly *released* ones.
 
 ### 6. Rendering the show page
@@ -365,15 +363,15 @@ Nightjar is sized for one person and one machine, and the constraints are delibe
 
 ## Testing
 
-`npm test` runs 80 Vitest tests in 11 files. Every test uses an in-memory database (`openDb(":memory:")`) and, where TMDB is involved, a fake `TmdbClient` or `fetch` passed in through the optional parameters, so no network is needed.
+`npm test` runs 78 Vitest tests in 11 files. Every test uses an in-memory database (`openDb(":memory:")`) and, where TMDB is involved, a fake `TmdbClient` or `fetch` passed in through the optional parameters, so no network is needed.
 
 | File | Covers |
 | --- | --- |
-| `db.test.ts` (6) | schema creation, user seeding, re-running migrations is a no-op, file creation and reopening, WAL mode, foreign keys, the `watch_events` CHECK, migrations 3 and 4 (applied to databases created at the previous version) making existing shows and movies refetch at the next startup |
+| `db.test.ts` (5) | schema creation, user seeding, re-running migrations is a no-op, file creation and reopening, WAL mode, foreign keys, the `watch_events` CHECK |
 | `dates.test.ts` (3) | local date formatting, year extraction, the release rule including empty and `NULL` dates |
 | `tmdb.test.ts` (12) | auth header, language and query params, 429 retry with `Retry-After`, retry limit, 401 message, missing token, season appending and the 20-item split, the over-20 guard, movie details with credits in one call, show cast from `aggregate_credits`, poster, backdrop and photo URLs, TMDB page links |
 | `search.test.ts` (9) | release filtering, ratings (0 votes as none), the 2-character minimum, cache hits ignoring case and spacing, TTL expiry, filtering by the current date on cached results, the 10-result cap applied after filtering, TV mapping, separate movie and TV caches |
-| `movies.test.ts` (11) | add order, idempotent add with detail, rating and backdrop refresh, watched transitions, ordering by watch time, history kept on removal, membership ids, movie detail before and after details are saved, details kept on re-add, `moviesToFetch` selection, cast saved before photos existed, `null` for non-watchlisted movies |
+| `movies.test.ts` (10) | add order, idempotent add with detail, rating and backdrop refresh, watched transitions, ordering by watch time, history kept on removal, membership ids, movie detail before and after details are saved, details kept on re-add, `moviesToFetch` selection, `null` for non-watchlisted movies |
 | `movie-details.test.ts` (3) | first visit fetches and saves details (tagline, language, directors, writers, cast photos), rating and backdrop while later visits make no call, top-10 cast by billing order and empty values as missing, a failed fetch stores nothing |
 | `show-details.test.ts` (3) | first visit fetches and saves the cast (most episodes first, most-played character) while later visits make no call, the 10-actor cap, a failed fetch stores nothing |
 | `shows.test.ts` (14) | specials skipped, renumbering kept on the same row, empty air dates, progress and next-episode calculation, Watched ↔ To watch including a new episode airing, zero-release shows, activity ordering, watchlist scoping, single and bulk marking (up-to across seasons, season, show), re-add restoring progress, detail grouping, stored info and cast on the detail, `null` for non-watchlisted shows |
@@ -387,7 +385,7 @@ Nightjar is sized for one person and one machine, and the constraints are delibe
 
 - **Next.js 16.4 differs from older versions** (Cache Components, `refresh()`, `retry` in `error.tsx`, Activity). `AGENTS.md` asks you to read the bundled docs in `node_modules/next/dist/docs/` before changing framework-level code.
 - **After adding a route**, run `npx next typegen` (or start the dev server) before `tsc`. The `PageProps<"/route">` types are generated, and type-checking fails on unknown routes until they are.
-- **Schema changes:** append a new string to `migrations` in `src/lib/schema.ts`. Existing databases apply it at the next `openDb`. Never edit migration 1, because the user's database has already applied it.
+- **Schema changes:** append a new string to `migrations` in `src/lib/schema.ts`. Existing databases apply it at the next `openDb`. Never edit an applied entry. Migration 1 is the full v0.2 schema, squashed from four earlier migrations once the only running instance had applied them all.
 - **Version pins forced by Node 22.11:** `better-sqlite3@^12` (v13's prebuilt binary crashes with a segmentation fault on load), `vitest@^4` (v5 needs Node ≥ 22.12), and `vitest.config.mts` (Node 22.11 can't `require()` ES modules). Revisit them after upgrading Node.
 - **npm quirk:** npm 11.4.2 crashed (`Cannot read properties of null (reading 'edgesOut')`) when *adding* Vitest. It was installed with `--legacy-peer-deps`, while a plain `npm install` from the lockfile works.
 - **`npm run spike`** re-checks the TMDB behaviours in the table above. Run it if TMDB changes its API and imports or syncs start missing seasons.

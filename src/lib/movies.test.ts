@@ -128,14 +128,6 @@ describe("movie detail", () => {
     expect(moviesToFetch(db)).toEqual([]);
   });
 
-  it("reads cast saved before photos were stored as having no photo", () => {
-    const id = addMovieToWatchlist(db, USER, streetFighter1994);
-    saveMovieDetails(db, id, details, { rating: 4.4, backdropPath: null });
-    db.prepare("UPDATE movies SET cast_members = ? WHERE id = ?").run(JSON.stringify([{ name: "Old", character: null }]), id);
-
-    expect(getMovieDetail(db, USER, id)?.details?.cast).toEqual([{ name: "Old", character: null, profilePath: null }]);
-  });
-
   it("is null for movies that aren't on the watchlist", () => {
     const id = addMovieToWatchlist(db, USER, streetFighter1994);
     removeMovieFromWatchlist(db, USER, id);
