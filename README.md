@@ -82,6 +82,14 @@ A check makes about one TMDB call per running show on your watchlist. Ended and 
 [sync] show 1399 failed: TMDB 404 for /tv/1399
 ```
 
+### Password (`/login`)
+
+- Optional. When `NIGHTJAR_PASSWORD` is set, every page asks for that one password first and then takes you to the page you were going to. There are no user accounts.
+- A browser that signs in stays signed in for 30 days. **Log out** at the bottom left of every page ends it sooner.
+- A wrong password takes about a second to come back, to slow down guessing.
+- Changing the password signs out every browser.
+- Without `NIGHTJAR_PASSWORD` the app is open, as it was before.
+
 ## Tech stack
 
 | Part | Choice |
@@ -116,6 +124,7 @@ Next.js loads variables from `.env.local` automatically. Variables already set i
 | `TMDB_TOKEN` | Yes, for search, adding shows and syncing | none | TMDB v4 API Read Access Token, sent as a `Bearer` header. It's read only on the server. |
 | `TMDB_LANGUAGE` | No | `en-US` | Language for titles and episode names in every TMDB request. Changing it only affects data fetched afterwards (see [ARCHITECTURE.md](ARCHITECTURE.md#failure-handling-and-edge-cases)). |
 | `NIGHTJAR_DB` | No | `<cwd>/data/nightjar.db` | Path to the SQLite file. The folder is created if missing. Relative paths resolve against the directory the server was started from. |
+| `NIGHTJAR_PASSWORD` | No, but set it whenever others can reach the port | none (no password) | The one password for the whole app. Read at request time, so changing it needs only a restart, not a rebuild. Use a long random one if the app is on the internet. |
 
 Without `TMDB_TOKEN`, everything already in the database still works. Search shows *"TMDB_TOKEN is not set. Add it to .env.local."*, and a token TMDB rejects shows *"TMDB rejected the API token. Check TMDB_TOKEN in .env.local."*
 
@@ -134,13 +143,21 @@ npm run build
 npm start                        # http://127.0.0.1:3000
 ```
 
-> **Network exposure:** `npm run dev` and `npm start` listen on `127.0.0.1` only, so the app is reachable only from this machine. That matters because Nightjar has no login: anyone who can reach the port can read and change your watchlist. To use it from another device on your network, run `npm start -- -H 0.0.0.0` (the later `-H` wins), knowing that this opens it to everyone on that network. Running `npx next dev` or `npx next start` directly bypasses the scripts and uses Next's default of `0.0.0.0`.
+> **Network exposure:** `npm run dev` and `npm start` listen on `127.0.0.1` only, so the app is reachable only from this machine. That matters because without `NIGHTJAR_PASSWORD` Nightjar has no login: anyone who can reach the port can read and change your watchlist. To use it from another device on your network, set `NIGHTJAR_PASSWORD` and run `npm start -- -H 0.0.0.0` (the later `-H` wins). Running `npx next dev` or `npx next start` directly bypasses the scripts and uses Next's default of `0.0.0.0`.
 
 The daily check runs in both modes as long as the process stays up.
 
 ### Deployment
 
 Nightjar is built to run on your own machine as one long-lived Node process. It isn't suitable for serverless hosting, for two reasons: the SQLite file needs a persistent disk, and the hourly scheduler needs a process that stays running. Only one server instance should use a given database file. To run it permanently, keep `npm start` running under whatever process supervisor you use. If the machine sleeps or the process stops, the startup check catches up.
+
+**On a VPS**, to reach your watchlist from anywhere:
+
+1. Set `NIGHTJAR_PASSWORD` to a long random password.
+2. Keep Nightjar on `127.0.0.1` and put an HTTPS reverse proxy in front of it (Caddy, nginx…) that forwards to `127.0.0.1:3000`, passes the original `Host` header on (Server Actions are rejected when `Origin` and `Host` differ), and sends `X-Forwarded-Proto: https`. Caddy does all three by default.
+3. Don't expose the port over plain HTTP. The password and the session cookie would travel unencrypted.
+
+The session cookie is `HttpOnly` and `SameSite=Lax`, and it's marked `Secure` when the request arrived over HTTPS (`X-Forwarded-Proto: https`).
 
 ## Data and backups
 
@@ -156,6 +173,7 @@ There is no REST or JSON API and there are no route handlers. Pages are server-r
 | Route | Purpose | Query parameters |
 | --- | --- | --- |
 | `/` | Dashboard: a random pick, Top 5, then TV shows and movies still to watch | none |
+| `/login` | Password form. Only used when `NIGHTJAR_PASSWORD` is set; every other page redirects here until you sign in. | `next`: where to go after signing in; `error`: shows *"Wrong password."* |
 | `/tv` | TV watchlist and TV search | `q`: search text |
 | `/tv/[showId]` | One show's details and episodes. `showId` is Nightjar's internal show id, not the TMDB id. Unknown or removed shows render the not-found page. The first visit makes 1 TMDB call, for the cast. | `season`: which season to expand |
 | `/movies` | Movie watchlist and movie search | `q`: search text |
@@ -167,6 +185,7 @@ There is no REST or JSON API and there are no route handlers. Pages are server-r
 | `addShow` | `src/app/tv/actions.ts` | 1 for shows with up to 20 seasons, plus 1 per further 20 |
 | `removeShow`, `markEpisode`, `markUpTo`, `markSeason`, `markShow` | `src/app/tv/actions.ts` | 0 |
 | `syncNow` (the **Check now** button) | `src/app/tv/actions.ts` | about 1 per show being checked, plus 1 per movie whose details haven't been fetched yet (once each) |
+| `login`, `logout` | `src/app/login/actions.ts` | 0 |
 
 Arguments and behaviour are documented in [ARCHITECTURE.md](ARCHITECTURE.md#routes-and-server-actions).
 
@@ -175,12 +194,16 @@ Arguments and behaviour are documented in [ARCHITECTURE.md](ARCHITECTURE.md#rout
 ```
 src/
   instrumentation.ts        starts the daily-check scheduler when the server boots
+  proxy.ts                  sends signed-out requests to /login when NIGHTJAR_PASSWORD is set
   app/
-    layout.tsx              header with logo + name (name hidden on narrow screens; links to /), TV shows / Movies tabs, colour theme dropdown, theme toggle, TMDB attribution footer
+    layout.tsx              header with logo + name (name hidden on narrow screens; links to /), TV shows / Movies tabs, colour theme dropdown, theme toggle, footer with TMDB attribution and Log out
+    session.ts              reads the session cookie for Server Actions and the footer
     page.tsx                dashboard: to-watch shows and movies
     icon.png                logo, also used as the favicon
     error.tsx               error boundary ("Something went wrong" + Try again)
     not-found.tsx           not-found page
+    login/page.tsx          password form
+    login/actions.ts        login and logout Server Actions
     movies/page.tsx         movie search + watchlist
     movies/[movieId]/page.tsx  movie page with overview, genres, runtime and cast
     movies/actions.ts       movie Server Actions
@@ -199,6 +222,7 @@ src/
     ratings.ts              Top 5 and per-decade list selection, rating formatting
     sync.ts, scheduler.ts   daily new-episode check
     dates.ts, validate.ts   date helpers, Server Action argument checks
+    auth.ts                 password check and signed session tokens
     *.test.ts               Vitest tests
 scripts/tmdb-spike.mjs      one-off check of the TMDB behaviour the app relies on
 ```
@@ -210,7 +234,7 @@ scripts/tmdb-spike.mjs      one-off check of the TMDB behaviour the app relies o
 | `npm run dev` | Development server on `127.0.0.1:3000` |
 | `npm run build` | Production build |
 | `npm start` | Production server on `127.0.0.1:3000`; needs `npm run build` first |
-| `npm test` | Vitest suite (69 tests; in-memory SQLite and a fake TMDB, so no network needed) |
+| `npm test` | Vitest suite (86 tests; in-memory SQLite and a fake TMDB, so no network needed) |
 | `npm run lint` | ESLint |
 | `npm run spike` | Calls TMDB with your token and prints what it returns for the requests the app depends on |
 

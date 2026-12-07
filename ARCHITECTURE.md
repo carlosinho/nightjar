@@ -10,7 +10,7 @@ This document covers how Nightjar works inside, and why. For what it does and ho
 - **Derive state, don't store it.** "Watched" for a show, its progress and its next episode are all computed from `episodes` and `watch_events` at read time. The only stored watch state is the event log.
 - **Server-rendered, with minimal client code.** Pages are async Server Components that query SQLite synchronously, and every mutation is a Server Action followed by `refresh()`. Only eight components run in the browser: `Nav`, `SearchBox`, `SubmitButton`, `RemoveButton`, `ThemeToggle`, `PaletteSelect`, `TopPicksSwitcher` and the `error.tsx` boundary. There's no client-side data store.
 - **Plain SQL, no ORM.** Queries live next to the domain logic in `src/lib/*.ts`, with bound parameters throughout.
-- **Single user now, multi-user-shaped data.** Every user-owned row carries `user_id`, even though the app always uses `DEFAULT_USER_ID = 1`.
+- **Single user now, multi-user-shaped data.** Every user-owned row carries `user_id`, even though the app always uses `DEFAULT_USER_ID = 1`. The optional password guards the whole app, not a user (see [Authentication](#authentication)).
 
 ## Module map
 
@@ -18,11 +18,12 @@ Dependencies point downwards. `src/lib` has no knowledge of Next.js apart from w
 
 | Layer | Modules | Responsibility |
 | --- | --- | --- |
-| Routes | `app/page.tsx`, `app/tv/page.tsx`, `app/tv/[showId]/page.tsx`, `app/movies/page.tsx`, `app/movies/[movieId]/page.tsx` | Read the URL, call `lib` queries inside `<Suspense>`, render |
-| Mutations | `app/tv/actions.ts`, `app/movies/actions.ts` | Validate arguments (`lib/validate.ts`), call `lib`, then `refresh()` or `redirect()` |
+| Request gate | `proxy.ts`, `app/session.ts` | Turn away signed-out requests when `NIGHTJAR_PASSWORD` is set; read the session cookie for actions and the footer |
+| Routes | `app/page.tsx`, `app/tv/page.tsx`, `app/tv/[showId]/page.tsx`, `app/movies/page.tsx`, `app/movies/[movieId]/page.tsx`, `app/login/page.tsx` | Read the URL, call `lib` queries inside `<Suspense>`, render |
+| Mutations | `app/tv/actions.ts`, `app/movies/actions.ts`, `app/login/actions.ts` | Check the session (`assertSignedIn`), validate arguments (`lib/validate.ts`), call `lib`, then `refresh()` or `redirect()` |
 | Domain and SQL | `lib/movies.ts`, `lib/shows.ts` | Watchlist membership, watch events, progress queries |
 | TMDB-backed workflows | `lib/search.ts`, `lib/tv-import.ts`, `lib/sync.ts`, `lib/movie-details.ts` | Search with caching; import a show; refresh shows; fetch a movie's details once |
-| Infrastructure | `lib/tmdb.ts`, `lib/db.ts`, `lib/schema.ts`, `lib/dates.ts`, `lib/scheduler.ts`, `instrumentation.ts` | HTTP client, connection and migrations, date rules, timers |
+| Infrastructure | `lib/tmdb.ts`, `lib/db.ts`, `lib/schema.ts`, `lib/dates.ts`, `lib/auth.ts`, `lib/scheduler.ts`, `instrumentation.ts` | HTTP client, connection and migrations, date rules, password and session tokens, timers |
 
 The TMDB-backed modules take an optional `client: TmdbClient`, and the date-sensitive functions take `today` or `now`. Tests use these parameters to inject fakes; production code relies on the defaults.
 
@@ -39,6 +40,7 @@ The TMDB-backed modules take an optional `client: TmdbClient`, and the date-sens
 9. **Migrations are append-only.** `schema.ts` exports an array, `PRAGMA user_version` records how many have been applied, and each one runs in a transaction. Never edit an applied entry.
 10. **Every database read during rendering happens after `await connection()` inside a `<Suspense>` boundary.** With Cache Components on, a synchronous `better-sqlite3` query (or a `Date.now()` call) outside a request would otherwise run at build time and be frozen into the prerendered HTML. Nothing uses `"use cache"`.
 11. **Every Server Action validates its arguments** with `lib/validate.ts` before touching the database (see [Security](#security-considerations)).
+12. **Every Server Action except `login` and `logout` starts with `await assertSignedIn()`**, even though `proxy.ts` already rejects signed-out POSTs. Server Actions are POSTs to the page they're used on, so a matcher change or a moved action could silently drop the proxy's coverage; the second check doesn't depend on routing. Auth stays out of render: nothing outside a `<Suspense>` boundary reads cookies, so pages keep their prerendered shells.
 
 ## Data model
 
@@ -226,7 +228,7 @@ Card links are prefetched, but with Partial Prefetching a prefetch only loads th
 
 ## Routes and server actions
 
-Pages (all dynamic, with Partial Prerendering: a static shell plus Suspense-streamed data):
+Pages (all dynamic, with Partial Prerendering: a static shell plus Suspense-streamed data). With `NIGHTJAR_PASSWORD` set, `proxy.ts` redirects every page except `/login` to `/login?next=…` until the browser has a valid session:
 
 | Route | Server Components and data |
 | --- | --- |
@@ -235,6 +237,7 @@ Pages (all dynamic, with Partial Prerendering: a static shell plus Suspense-stre
 | `/tv/[showId]` | `Show` (`getShowDetail`), with `?season=` choosing the open season → `Cast` (`ensureShowCast`, in its own `<Suspense>`) |
 | `/movies/[movieId]` | `Movie` (`getMovieDetail`) → `Details` (`ensureMovieDetails`, in its own `<Suspense>`) |
 | `/movies` | `MoviesPanel` → `SearchResults` (`searchMovies`, `watchlistMovieTmdbIds`) · `Watchlist` (`getMovieWatchlist`, with `TopPicks`) |
+| `/login` | `LoginForm` (reads `?next=` and `?error=`): a password field and `SubmitButton`. No database reads |
 
 Server Actions. These are the only way to change data; each is a POST to the page URL that Next.js creates automatically:
 
@@ -250,8 +253,10 @@ Server Actions. These are the only way to change data; each is a POST to the pag
 | `markSeason` | `showId: assertId, season: integer ≥ 1, watched: assertBoolean` | season scope | `refresh()` |
 | `markShow` | `showId: assertId, watched: assertBoolean` | whole show | `refresh()` |
 | `syncNow` | none | `syncAll` (ignores whether a sync is due, but respects the lock) and logs the result | `refresh()` |
+| `login` | `next` (bound, `safeNextPath`), `password` (form field, `checkPassword`) | sets the session cookie; a wrong password waits 1 s and sets nothing | `redirect(next)`, or `redirect("/login?error=1…")` |
+| `logout` | none | deletes the session cookie | `redirect("/login")` |
 
-Arguments are attached with `action.bind(null, …)` in Server Components, so forms carry no input fields of their own. All ids are Nightjar's internal ids, except `addMovie.tmdbId` and `addShow.tmdbId`.
+Arguments are attached with `action.bind(null, …)` in Server Components, so forms carry no input fields of their own, apart from the login form's password. All ids are Nightjar's internal ids, except `addMovie.tmdbId` and `addShow.tmdbId`.
 
 ## TMDB integration
 
@@ -297,6 +302,7 @@ Call budget per operation:
 - **Colour palettes:** independent of light/dark. The same inline script sets `data-palette` on `<html>` from `localStorage.palette` if it names a known palette (`PALETTES` in `components/theme.ts`); "default" is stored as no key and no attribute. `PaletteSelect` is a native, uncontrolled `<select>` in the header: the server renders "Default", and `useLayoutEffect` puts the stored choice into it through a ref, so it has no React state and no hydration mismatch. `applyStoredTheme` (shared in `theme.ts`) re-applies both the class and the attribute after Strict Mode's remount. Below `sm` the select's text is transparent and a palette icon sits over it, and the "Nightjar" name next to the logo is visually hidden (`sr-only sm:not-sr-only`, so the home link keeps its name), so the header fits down to 360 px.
 - **Colours** are CSS variables in `globals.css` (`--surface`, `--line`, `--muted`, `--accent`…) holding the neutral zinc palette, redefined under `.dark`, under `[data-palette="…"]` and under `[data-palette="…"].dark` for each other palette, and exposed to Tailwind through `@theme inline` (`bg-surface`, `border-line`, `text-muted`, `bg-accent`). A palette changes only these variables, never markup. `accent` is dark in light mode and light in dark mode in every palette, with `text-background` on top, so it has to contrast with `--background` both ways; every palette's foreground, muted and accent pairs meet WCAG AA (4.5:1). The red error text and remove button stay red in every palette. Markup uses these tokens instead of `zinc-*`/`dark:` pairs. There are no gradients.
 - **Hero banners** (home, movie and show pages, `components/hero.tsx`) show the backdrop under a translucent surface layer so text stays readable in both themes. Without a backdrop they fall back to the poster, enlarged and blurred. The home banner picks its item with `Math.random()`, which Cache Components allows because it runs after `await connection()` inside `<Suspense>`; it therefore changes on every render, including the `refresh()` after a mark action on home.
+- **Log out** sits at the bottom left, on the same line as the TMDB credit and before it (the footer is a wrapping flex row), in its own `<Suspense>` (`LogOut` in `layout.tsx`): it calls `connection()`, then renders only if a password is set and the cookie is valid, so it's hidden on `/login` and when auth is off. It's a form button styled as a text link, not a `<Link>`, so a prefetch can never sign you out.
 - **The Top 5 row** (`components/top-picks.tsx`) is plain CSS (`overflow-x-auto` with scroll snapping) rather than a carousel. `topRated` (`lib/ratings.ts`) sorts by rating, drops unrated items and keeps ties in their watchlist order. `topLists` builds "Top 5 All Time" plus one list per decade (a movie's release year, a show's first air year) with at least five candidates that can appear in a Top 5 (rated, and for shows with a released episode left), oldest decade first; items without a year are only in All Time. Decades before 2000 are labelled with two digits ("80s") and later ones with four ("2010s"), so 1920s and 2020s can't clash. `TopPicks` renders every row on the server and picks one at random (after `connection()`, like the home banner); `TopPicksSwitcher` is the only client part: with more than one list the section heading itself is a native `<select>` (so it reads as something to change), with `useState` starting from the server's pick so there's no hydration mismatch, and only the selected row mounted. A choice the user made survives a `refresh()`; if its decade no longer qualifies, the server's new pick is shown. When only All Time exists the heading is plain text. The `Rating` component's screen-reader label is absolutely positioned, so the component is `relative`: without that, the label escapes the row's scroll container and makes the whole page scroll sideways.
 
 ## Performance decisions
@@ -343,12 +349,26 @@ Call budget per operation:
 
 ## Security considerations
 
-- **No authentication or authorization.** Every request acts as user 1. Network reachability is the only protection: `npm run dev` and `npm start` bind to `127.0.0.1` (`-H 127.0.0.1` in `package.json`). Passing `-- -H 0.0.0.0`, or running `next dev`/`next start` without the scripts (Next's default is `0.0.0.0`), lets anyone on the network read and change the data.
+- **Optional single password, no users.** See [Authentication](#authentication). Without `NIGHTJAR_PASSWORD`, network reachability is the only protection: `npm run dev` and `npm start` bind to `127.0.0.1` (`-H 127.0.0.1` in `package.json`). Passing `-- -H 0.0.0.0`, or running `next dev`/`next start` without the scripts (Next's default is `0.0.0.0`), lets anyone on the network read and change the data. Either way every request acts as user 1.
 - **Server Actions are public POST endpoints.** Every action validates argument types and ranges (`assertId`, `assertBoolean`, `assertTitle` ≤ 500 characters, `assertYear` 1800–3000, `assertImagePath` matching `^/[\w.-]{1,200}$`). Malformed input throws before reaching the database.
 - **Movie details come from the client.** `addMovie` accepts title, year and poster path from the bound form data rather than re-fetching from TMDB. That's what makes adding free, but a crafted request could save a wrong title or poster for a TMDB id. The values are type- and shape-checked, rendered as text by React, and the poster path can only point at `image.tmdb.org/t/p/…`. For a single-user local tool, the 0-call add was judged worth it.
 - **SQL injection:** all values are bound parameters. The only SQL assembled at runtime is `scopeFilter` (fixed fragments chosen by a typed `kind`) and the constant `FINISHED_RECHECK_DAYS`.
 - **Secrets:** `TMDB_TOKEN` is only read on the server and isn't prefixed `NEXT_PUBLIC_`, so it never reaches the browser bundle. `.env*` files are gitignored except `.env.example`.
 - **Outbound requests** go only to `api.themoviedb.org` (from the server) and `image.tmdb.org` (from the browser). External links use `rel="noreferrer"`.
+
+## Authentication
+
+One shared password from `NIGHTJAR_PASSWORD`, with no accounts and no stored sessions. If the variable is unset or empty, `configuredPassword()` returns `null` and every check below passes, so the app behaves exactly as before.
+
+- **Session cookie** `nightjar_session`: `<expiry ms>.<HMAC-SHA256(key = password, "nightjar-session:<expiry>")>` in base64url. It's `HttpOnly`, `SameSite=Lax`, `Path=/`, `Max-Age` 30 days (`SESSION_MAX_AGE`), and `Secure` when the login request's `x-forwarded-proto` is `https`. A cookie can't be marked `Secure` unconditionally, because plain-HTTP use on `127.0.0.1` or a LAN would then never get one. The session isn't extended on use.
+- **Nothing is stored**: a valid signature and a future expiry are the whole check. Changing the password invalidates every cookie, which is the only way to revoke a session before it expires. The cookie never contains the password.
+- **Comparisons are constant-time**: `checkPassword` compares SHA-256 digests with `timingSafeEqual`, so the length of a guess doesn't show in the timing. Signatures are compared the same way.
+- **Brute force**: a wrong password waits 1 s (`FAILED_LOGIN_DELAY_MS`) before redirecting back. There's no lockout or per-IP counter, since those would need state and can't see client IPs reliably behind a reverse proxy. A long random password is the real defence.
+- **`proxy.ts`** runs on every request except `_next/*`, `__nextjs*`, `icon.png` and `favicon.ico` (the login page needs those), and lets `/login` through. Signed-out `GET`/`HEAD` requests, including client-side RSC navigations and prefetches, are redirected with `307` to `/login?next=<path and query>` (without `_rsc`). Anything else, i.e. a Server Action, gets `401 Not signed in`; in the UI that surfaces through `error.tsx`, which can only happen if the 30 days run out while a page is open.
+- **`?next=`** goes through `safeNextPath`, which only allows paths starting with a single `/` (not `//` or `/\`), so the login page can't be used as an open redirect.
+- **The Server Actions check again** (invariant 12). `app/session.ts` holds `isSignedIn`/`assertSignedIn`, outside any `"use server"` file so they don't become callable actions themselves. `lib/auth.ts` has no Next.js imports, like the rest of `lib`.
+- **CSRF** is handled by Next, which aborts a Server Action whose `Origin` doesn't match `Host` (or `X-Forwarded-Host`), and `SameSite=Lax` keeps the cookie off cross-site POSTs. A reverse proxy must therefore pass the original `Host` on, or every action fails.
+- **No password management in the UI**: to change it, edit the variable and restart.
 
 ## Scalability constraints
 
@@ -364,23 +384,36 @@ Nightjar is sized for one person and one machine, and the constraints are delibe
 
 ## Testing
 
-`npm test` runs 81 Vitest tests in 11 files. Every test uses an in-memory database (`openDb(":memory:")`) and, where TMDB is involved, a fake `TmdbClient` or `fetch` passed in through the optional parameters, so no network is needed.
+`npm test` runs 86 Vitest tests in 12 files, all on an in-memory database (`openDb(":memory:")`), with a fake `TmdbClient` or `fetch` injected wherever TMDB is involved, so no network is needed.
 
 | File | Covers |
 | --- | --- |
-| `db.test.ts` (5) | schema creation, user seeding, re-running migrations is a no-op, file creation and reopening, WAL mode, foreign keys, the `watch_events` CHECK |
-| `dates.test.ts` (3) | local date formatting, year extraction, the release rule including empty and `NULL` dates |
-| `tmdb.test.ts` (12) | auth header, language and query params, 429 retry with `Retry-After`, retry limit, 401 message, missing token, season appending and the 20-item split, the over-20 guard, movie details with credits in one call, show cast from `aggregate_credits`, poster, backdrop and photo URLs, TMDB page links |
-| `search.test.ts` (9) | release filtering, ratings (0 votes as none), the 2-character minimum, cache hits ignoring case and spacing, TTL expiry, filtering by the current date on cached results, the 10-result cap applied after filtering, TV mapping, separate movie and TV caches |
-| `movies.test.ts` (10) | add order, idempotent add with detail, rating and backdrop refresh, watched transitions, ordering by watch time, history kept on removal, membership ids, movie detail before and after details are saved, details kept on re-add, `moviesToFetch` selection, `null` for non-watchlisted movies |
-| `movie-details.test.ts` (3) | first visit fetches and saves details (tagline, language, directors, writers, cast photos), rating and backdrop while later visits make no call, top-10 cast by billing order and empty values as missing, a failed fetch stores nothing |
-| `show-details.test.ts` (3) | first visit fetches and saves the cast (most episodes first, most-played character) while later visits make no call, the 10-actor cap, a failed fetch stores nothing |
-| `shows.test.ts` (14) | specials skipped, renumbering kept on the same row, empty air dates, progress and next-episode calculation, Watched ↔ To watch including a new episode airing, zero-release shows, activity ordering, watchlist scoping, single and bulk marking (up-to across seasons, season, show), re-add restoring progress, detail grouping, stored info and cast on the detail, `null` for non-watchlisted shows |
-| `tv-import.test.ts` (3) | one call for 20 or fewer seasons, follow-up calls for seasons beyond 20 and unusual numbers, backdrop, overview, genres and creators saved, imported data showing up in the watchlist |
-| `ratings.test.ts` (5) | Top 5 order with unrated items dropped and ties kept in order, decade lists (threshold, unrated and yearless items, order), decade labels, rating formatting |
-| `sync.test.ts` (14) | unchanged show costs 1 call with `[latest, latest+1]`, new episode, new season, multi-season jump (second call), status, rating, backdrop and overview refresh, movies without details fetched once, `showsToSync` selection including the 30-day recheck and watchlist scoping, continuing past failures, all-fail not recorded, lock exclusion and release, stale-lock takeover, due calculation |
+| `auth.test.ts` (5) | auth off when `NIGHTJAR_PASSWORD` is unset or empty, exact password match, token expiry, tokens rejected after a password change or when tampered with or malformed, `safeNextPath` |
+| `db.test.ts` (5) | schema and user seeding, re-running migrations is a no-op, creating and reopening the file, WAL, foreign keys, the `watch_events` CHECK |
+| `dates.test.ts` (3) | local date format, year extraction, the release rule including empty and `NULL` dates |
+| `tmdb.test.ts` (12) | auth header, language and params, 429 retry (`Retry-After`, limit), 401 message, missing token, season appending (20-item split, over-20 guard), movie details with credits in one call, show cast from `aggregate_credits`, image URLs, TMDB page links |
+| `search.test.ts` (9) | release filter, ratings (0 votes = none), 2-character minimum, cache ignoring case and spacing, TTL, cached results re-filtered by date, 10-result cap after filtering, TV mapping, separate movie and TV caches |
+| `movies.test.ts` (10) | add order, re-add refreshing details, rating and backdrop, watched transitions, order by watch time, history kept on removal, membership ids, detail before and after details are saved, details kept on re-add, `moviesToFetch`, `null` when not watchlisted |
+| `movie-details.test.ts` (3) | first visit fetches and saves everything (tagline, language, crew, cast photos, rating, backdrop) and later visits make no call; top-10 cast by billing, empty values as missing; a failed fetch stores nothing |
+| `show-details.test.ts` (3) | first visit fetches and saves the cast (most episodes, most-played character) and later visits make no call; 10-actor cap; a failed fetch stores nothing |
+| `shows.test.ts` (14) | specials skipped, renumbering kept on the same row, empty air dates, progress and next episode, Watched ↔ To watch including a new episode airing, zero-release shows, activity order, watchlist scoping, single and bulk marking (up-to across seasons, season, show), re-add restoring progress, detail grouping with stored info and cast, `null` when not watchlisted |
+| `tv-import.test.ts` (3) | 1 call for ≤ 20 seasons, follow-ups for seasons beyond 20 or unusual numbers, details saved (backdrop, overview, genres, creators), result shows in the watchlist |
+| `ratings.test.ts` (5) | Top 5 order (unrated dropped, ties kept in order), decade lists (threshold, unrated and yearless items, order), decade labels, rating format |
+| `sync.test.ts` (14) | unchanged show costs 1 call with `[latest, latest+1]`, new episode or season, multi-season jump (second call), status, rating, backdrop and overview refresh, movies without details fetched once, `showsToSync` (30-day recheck, watchlist scoping), continuing past failures, all-fail not recorded, lock exclusion and release, stale-lock takeover, due calculation |
 
-**Not covered by automated tests:** React components and pages (including the theme toggle and palette select), the Server Action wrappers, the `setInterval` scheduler and `instrumentation.ts`, and `error.tsx`. These were checked by hand in a browser against real TMDB data during development: search, add, every mark action, remove, season switching, "Check now", the not-found page, bad-token search, startup sync, and no sync during `next build`. The dashboard (`/`) was checked to render the to-watch lists, but its mark buttons haven't been clicked there; they're the same Server Actions as on the panels. The TMDB links, watched checkboxes and remove dialog were checked to render in light and dark themes, and the dialog to open and cancel, but confirming a removal through it hasn't been clicked. After the v0.2 restyle, the dashboard, both panels with search results, a show page and a movie page were checked to render in the dev server in light and dark themes and at phone width (390 px, with no horizontal page scrolling); no actions were clicked during that check. The ratings migration and backfill were checked against a copy of a real database: **Check now** fetched 6 shows and 52 movies (58 calls, about 12 s), after which the Top 5 rows and card ratings rendered on all three listing pages. Phase B was checked the same way in a production build: the startup sync after migration 4 refreshed 6 shows and 52 movies, and the home banner, a show page (backdrop, About, cast fetched in one call on the first visit, with photos) and a movie page (backdrop, tagline, language, director and writers, cast photos, no TMDB call on the visit) rendered in light and dark themes with no horizontal scrolling at 390 px. No actions were clicked. The movie page was checked in a production build against a copy of a real database: opening it from a card, details stored on the first visit and rendered without TMDB on later ones (with a rejected token), the inline error with a rejected token, card prefetches not fetching details, the Watched checkbox, removal through the dialog returning to `/movies`, the not-found page for unknown ids, and the dark theme. The colour palettes were checked in the dev server: switching, persistence across a reload with no flash, the select showing the stored palette, Fiery dark on the dashboard, Crimson light on a show page, Princeton dark on a movie page, and no horizontal scrolling at 390 px on the dashboard, both panels, a show page and a movie page. Not every palette was looked at on every page. The decade Top 5 lists were checked in a production build against a seeded database (the right lists, labels, rows and a random pick across reloads on `/` and `/movies`); switching with the dropdown and the layout at phone width haven't been checked in a browser. There's no end-to-end test suite.
+**Not automated:** components and pages, the Server Action wrappers, `proxy.ts`, the login page and actions, the scheduler and `instrumentation.ts`, and `error.tsx`. There's no end-to-end suite. Manual checks so far:
+
+| Area (setup) | Checked | Not checked |
+| --- | --- | --- |
+| Core flows (dev, real TMDB) | search, add, every mark action, remove, season switching, **Check now**, not-found, bad-token search, startup sync, no sync during `next build` | mark buttons on `/` (same actions as the panels) |
+| Links, checkboxes, remove dialog | TMDB links, watched checkboxes and the dialog render in both themes; the dialog opens and cancels | confirming a removal, except on the movie page |
+| v0.2 restyle (dev) | dashboard, both panels with results, show and movie pages in both themes at 390 px with no horizontal scrolling | actions |
+| Ratings backfill (copy of a real DB) | **Check now** fetched 6 shows and 52 movies (58 calls, about 12 s); Top 5 rows and card ratings on all three listings | — |
+| Phase B (prod build, copy of a real DB) | startup sync after migration 4 (6 shows, 52 movies); home banner, show page (backdrop, About, cast in 1 call with photos) and movie page (all details, no TMDB call) in both themes at 390 px | actions |
+| Movie page (prod build, copy of a real DB) | opening from a card; details stored on the first visit and served without TMDB afterwards (rejected token); inline error with a rejected token; prefetch doesn't fetch; Watched checkbox; removal through the dialog back to `/movies`; not-found for unknown ids; dark theme | — |
+| Colour palettes (dev) | switching, kept across a reload with no flash, select shows the stored palette; Fiery dark (dashboard), Crimson light (show page), Princeton dark (movie page); no horizontal scrolling at 390 px on every page | every palette on every page |
+| Decade Top 5 (prod build, seeded DB) | correct lists, labels and rows; random pick across reloads on `/` and `/movies` | switching with the dropdown, phone width |
+| Password (prod build, empty DB, `curl`) | signed-out pages, RSC requests and query strings → `/login?next=…`; signed-out action POST → 401; login page assets load; wrong password → `?error=1` after ~1 s; right one sets the cookie (`Secure` only with `X-Forwarded-Proto: https`) and follows `next`; **Log out** shown and clears the cookie; forged cookie rejected; without a password everything is open, no **Log out** | signing in through a real browser |
 
 ## Maintenance notes
 

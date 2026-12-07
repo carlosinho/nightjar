@@ -36,6 +36,11 @@ Working roadmap and to-do list for Nightjar. For what the app does see [README.m
   - Crimson Hues: #250902, #38040E, #640D14, #800E13, #AD2831
   - Princeton Red: #220901, #621708, #941b0c, #bc3908, #f6aa1c
 - [x] **Additions to top 5** - On the dashboard, `/tv` and `/movies`: **Top 5 All Time** plus **Top 5 of the 80s** / **of the 2010s** for every decade with at least five titles that can appear in a Top 5 (rated; shows with a released episode left). Movies by release year, shows by first air year. A random list on every load, switched with a `<select>` that replaces the heading (`TopPicksSwitcher`, the only new client code); all rows rendered on the server.
+- [x] **Single-password auth** - Optional `NIGHTJAR_PASSWORD`; unset keeps the app open as before. `proxy.ts` redirects signed-out pages to `/login?next=…` and answers signed-out Server Action POSTs with 401, and every action also calls `assertSignedIn()`. Stateless 30-day `HttpOnly`/`SameSite=Lax` cookie signed with an HMAC keyed by the password (changing it signs everyone out), `Secure` behind HTTPS. A wrong password waits 1 s. **Log out** text link at the bottom left of the footer. No new dependencies or migrations. Enables running on a VPS behind an HTTPS reverse proxy (README → Deployment).
+- [ ] Performance optimizations
+  - Manly when it comes to UX and web metrics. For example, I got these warnings from the server: 
+    - Image with src "https://image.tmdb.org/t/p/w342/bjiS5ipwxb9JFy3XRRN4OAilSeX.jpg" was detected as the Largest Contentful Paint (LCP). Please add the `loading="eager"` property if this image is above the fold.
+    - POST /movies?q=avengers 200 in 116ms (next.js: 4ms, proxy.ts: 5ms, application-code: 107ms) └─ ƒ addMovie({"backdropPath":"/kIBK5SKwgqIIuRKhhWrJn3XkbPq.jpg","posterPath":"/4ssDuvEDkSArWEdyBl2X5EHvYKU.jpg","rating":7.277,"...":"3 items not stringified"}) in 3ms src/app/movies/actions.ts
 - [ ] Version tracking/source of truth
 - [ ] TBD
 
@@ -43,7 +48,7 @@ Working roadmap and to-do list for Nightjar. For what the app does see [README.m
 Recorded ideas, not commitments (previously "Not implemented" in ARCHITECTURE.md):
 
 - [ ] **CSV import** of watch history from other trackers - agreed and deferred.
-- [ ] **Authentication and multiple users** - `users` table and `user_id` columns exist, but actions and pages hard-code user 1, and `showsToSync` / `last_sync_at` are global.
+- [ ] **Multiple users** - single-password auth exists, but there are no accounts: `users` table and `user_id` columns exist, actions and pages hard-code user 1, and `showsToSync` / `last_sync_at` are global.
 - [ ] **Rewatch tracking** - `watch_events` can hold several events per item, but the UI and write paths keep at most one (`WHERE NOT EXISTS` guards).
 - [ ] **Inline error when adding a show fails**, instead of falling through to the route error boundary.
 - [ ] **Periodically refresh older seasons** in the sync, or use `shows.last_episode_tmdb_id` for anything.

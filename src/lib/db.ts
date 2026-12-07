@@ -5,7 +5,7 @@ import { migrations } from "./schema";
 
 export type Db = Database.Database;
 
-// There is no auth yet; everything belongs to the user seeded by the first migration.
+// Auth is one shared password (lib/auth.ts), not user accounts; everything belongs to the user seeded by the first migration.
 export const DEFAULT_USER_ID = 1;
 
 export function openDb(file: string): Db {
