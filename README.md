@@ -280,3 +280,7 @@ Dockerfile                  Docker image (standalone build on Node 22)
 ## Attribution
 
 This product uses the TMDB API but is not endorsed or certified by TMDB. Data and images are from [TMDB](https://www.themoviedb.org/), credited in the footer of every page.
+
+## License
+
+Nightjar is released under the [MIT License](LICENSE). TMDB data and images are covered by [TMDB's own terms](https://www.themoviedb.org/api-terms-of-use), not by this license.
