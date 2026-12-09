@@ -35,6 +35,14 @@ export function assertRating(value: unknown): number | null {
   return value;
 }
 
+/** SQLite datetime('now') format, UTC: "2026-10-21 18:04:05". */
+export function assertTimestamp(value: unknown): string {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(value)) {
+    throw new Error("Invalid timestamp");
+  }
+  return value;
+}
+
 /** TMDB image paths look like "/abc123.jpg". */
 export function assertImagePath(value: unknown): string | null {
   if (value === null) return null;

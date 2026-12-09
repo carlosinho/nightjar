@@ -19,11 +19,11 @@ Dependencies point downwards. `src/lib` has no knowledge of Next.js apart from w
 | Layer | Modules | Responsibility |
 | --- | --- | --- |
 | Request gate | `proxy.ts`, `app/session.ts` | Turn away signed-out requests when `NIGHTJAR_PASSWORD` is set; read the session cookie for actions and the footer |
-| Routes | `app/page.tsx`, `app/tv/page.tsx`, `app/tv/[showId]/page.tsx`, `app/movies/page.tsx`, `app/movies/[movieId]/page.tsx`, `app/login/page.tsx` | Read the URL, call `lib` queries inside `<Suspense>`, render |
-| Mutations | `app/tv/actions.ts`, `app/movies/actions.ts`, `app/login/actions.ts` | Check the session (`assertSignedIn`), validate arguments (`lib/validate.ts`), call `lib`, then `refresh()` or `redirect()` |
-| Domain and SQL | `lib/movies.ts`, `lib/shows.ts` | Watchlist membership, watch events, progress queries |
-| TMDB-backed workflows | `lib/search.ts`, `lib/tv-import.ts`, `lib/sync.ts`, `lib/movie-details.ts` | Search with caching; import a show; refresh shows; fetch a movie's details once |
-| Infrastructure | `lib/tmdb.ts`, `lib/db.ts`, `lib/schema.ts`, `lib/dates.ts`, `lib/auth.ts`, `lib/scheduler.ts`, `instrumentation.ts` | HTTP client, connection and migrations, date rules, password and session tokens, timers |
+| Routes | `app/page.tsx`, `app/tv/page.tsx`, `app/tv/[showId]/page.tsx`, `app/movies/page.tsx`, `app/movies/[movieId]/page.tsx`, `app/data/page.tsx`, `app/login/page.tsx`; the one route handler, `app/data/export/route.ts` | Read the URL, call `lib` queries inside `<Suspense>`, render |
+| Mutations | `app/tv/actions.ts`, `app/movies/actions.ts`, `app/data/actions.ts`, `app/login/actions.ts` | Check the session (`assertSignedIn`), validate arguments (`lib/validate.ts`), call `lib`, then `refresh()` or `redirect()` |
+| Domain and SQL | `lib/movies.ts`, `lib/shows.ts`, `lib/export.ts` | Watchlist membership, watch events, progress queries; the CSV export |
+| TMDB-backed workflows | `lib/search.ts`, `lib/tv-import.ts`, `lib/sync.ts`, `lib/movie-details.ts`, `lib/import.ts` | Search with caching; import a show; refresh shows; fetch a movie's details once; merge a CSV export |
+| Infrastructure | `lib/tmdb.ts`, `lib/db.ts`, `lib/schema.ts`, `lib/dates.ts`, `lib/auth.ts`, `lib/csv.ts`, `lib/scheduler.ts`, `instrumentation.ts` | HTTP client, connection and migrations, date rules, password and session tokens, CSV format, timers |
 
 The TMDB-backed modules take an optional `client: TmdbClient`, and the date-sensitive functions take `today` or `now`. Tests use these parameters to inject fakes; production code relies on the defaults.
 
@@ -40,7 +40,7 @@ The TMDB-backed modules take an optional `client: TmdbClient`, and the date-sens
 9. **Migrations are append-only.** `schema.ts` exports an array, `PRAGMA user_version` records how many have been applied, and each one runs in a transaction. Never edit an applied entry.
 10. **Every database read during rendering happens after `await connection()` inside a `<Suspense>` boundary.** With Cache Components on, a synchronous `better-sqlite3` query (or a `Date.now()` call) outside a request would otherwise run at build time and be frozen into the prerendered HTML. Nothing uses `"use cache"`.
 11. **Every Server Action validates its arguments** with `lib/validate.ts` before touching the database (see [Security](#security-considerations)).
-12. **Every Server Action except `login` and `logout` starts with `await assertSignedIn()`**, even though `proxy.ts` already rejects signed-out POSTs. Server Actions are POSTs to the page they're used on, so a matcher change or a moved action could silently drop the proxy's coverage; the second check doesn't depend on routing. Auth stays out of render: nothing outside a `<Suspense>` boundary reads cookies, so pages keep their prerendered shells.
+12. **Every Server Action except `login` and `logout` starts with `await assertSignedIn()`**, and the export route handler checks `isSignedIn()` the same way, even though `proxy.ts` already rejects signed-out POSTs. Server Actions are POSTs to the page they're used on, so a matcher change or a moved action could silently drop the proxy's coverage; the second check doesn't depend on routing. Auth stays out of render: nothing outside a `<Suspense>` boundary reads cookies, so pages keep their prerendered shells.
 
 ## Data model
 
@@ -226,6 +226,24 @@ Movies are added from search results, so the page's details (overview, tagline, 
 
 Card links are prefetched, but with Partial Prefetching a prefetch only loads the static shell, so it never triggers the TMDB call. Two simultaneous first visits could both fetch; both write the same data.
 
+### 8. Export and import (`/data`)
+
+The format is one CSV (`lib/csv.ts`, RFC 4180 with CRLF line endings; the parser also takes LF and a byte-order mark) with the columns `type, tmdb_id, title, year, poster_path, added_at, watched_at, season, episode, episode_tmdb_id`. It's meant for moving data between instances, so it holds only what TMDB can't give back:
+
+| `type` | One row per | Columns used |
+| --- | --- | --- |
+| `movie` | watchlisted movie | `tmdb_id`, `title`, `year`, `poster_path`, `added_at`, `watched_at` (empty if unwatched) |
+| `show` | watchlisted show | `tmdb_id`, `title`, `year`, `poster_path`, `added_at` (title, year and poster are for people reading the file; import ignores them) |
+| `episode` | watched episode of a watchlisted show | `tmdb_id` (the show's), `watched_at`, `season`, `episode`, `episode_tmdb_id` |
+
+- **Export** (`GET /data/export`, `exportCsv`) runs three queries: movies, then shows (both by `added_at`), then episodes by show and position. Unwatched episodes aren't written, because watched state is derived from events and the episode list comes back from TMDB. Watch history of removed titles isn't exported. The handler calls `connection()` first, which keeps it from being prerendered at build time with an empty database.
+- **Import** (`importData` → `importCsv`) validates the whole file before writing anything: the header must match exactly, every row goes through `lib/validate.ts` (plus `assertTimestamp`), every `episode` row needs a `show` row, and a file over 100,000 rows is refused. Errors name the row (`Row 7: Invalid timestamp`).
+- **Merge, never replace.** Movies are inserted with `ON CONFLICT DO NOTHING`, so a movie already stored keeps its title, rating and fetched details (unlike `addMovieToWatchlist`, which refreshes them from the search result). Watchlist rows use `INSERT OR IGNORE` with the file's `added_at`, and watch events use the usual `WHERE NOT EXISTS` guard with the file's `watched_at`. Importing a file twice is therefore a no-op, and nothing is ever deleted.
+- **Movies cost 0 TMDB calls**, as when adding one from search. `details_fetched_at` stays `NULL`, so `moviesToFetch` picks them up at the next sync. Movie watch events are inserted in `watched_at` order, because the Watched list is ordered by event id.
+- **Shows** not already on the user's watchlist go through `importShow` (1–2 calls, sequentially), as adding by hand would. Shows already on it are left to the sync. Each show is then written in its own transaction: the watchlist row, then each watched episode, found by `episodes.tmdb_id` or, failing that, by season and number within the show. A show TMDB can't load is logged (`[import] show <tmdbId> failed: …`) and counted, and the rest carry on; importing the file again retries it. Episodes matched by neither id nor position are counted as unmatched. This happens when the source kept an episode that TMDB has since dropped (invariant 4).
+- **The result** goes back through a redirect to `/data?movies=…&shows=…&episodes=…&unmatchedEpisodes=…&failedShows=…`, or `/data?error=…`, the same pattern as the login error. The form is a plain `<form action>` with a native file input and `SubmitButton`, so it adds no client component and works without JavaScript.
+- Measured on a copy of the real database (77 movies, 11 shows, 844 watched episodes, a 50 KB file): importing into an empty instance took 3.5 s, and its export was byte-identical to the source's.
+
 ## Routes and server actions
 
 Pages (all dynamic, with Partial Prerendering: a static shell plus Suspense-streamed data). With `NIGHTJAR_PASSWORD` set, `proxy.ts` redirects every page except `/login` to `/login?next=…` until the browser has a valid session:
@@ -237,6 +255,8 @@ Pages (all dynamic, with Partial Prerendering: a static shell plus Suspense-stre
 | `/tv/[showId]` | `Show` (`getShowDetail`), with `?season=` choosing the open season → `Cast` (`ensureShowCast`, in its own `<Suspense>`) |
 | `/movies/[movieId]` | `Movie` (`getMovieDetail`) → `Details` (`ensureMovieDetails`, in its own `<Suspense>`) |
 | `/movies` | `MoviesPanel` → `SearchResults` (`searchMovies`, `watchlistMovieTmdbIds`) · `Watchlist` (`getMovieWatchlist`, with `TopPicks`) |
+| `/data` | Export link (a plain `<a download>`, never prefetched) and the import form; `ImportResult` reads the counts or `?error=` left by `importData`. No database reads |
+| `/data/export` | Route handler, `GET` only: `exportCsv` as `text/csv` with `Content-Disposition: attachment; filename="nightjar-<local date>.csv"` and `Cache-Control: no-store` |
 | `/login` | `LoginForm` (reads `?next=` and `?error=`): a password field and `SubmitButton`. No database reads |
 
 Server Actions. These are the only way to change data; each is a POST to the page URL that Next.js creates automatically:
@@ -253,10 +273,11 @@ Server Actions. These are the only way to change data; each is a POST to the pag
 | `markSeason` | `showId: assertId, season: integer ≥ 1, watched: assertBoolean` | season scope | `refresh()` |
 | `markShow` | `showId: assertId, watched: assertBoolean` | whole show | `refresh()` |
 | `syncNow` | none | `syncAll` (ignores whether a sync is due, but respects the lock) and logs the result | `refresh()` |
+| `importData` | `formData.file` (a `File` of at most 5 MB; its rows are validated by `importCsv`) | merge the export (see [Export and import](#8-export-and-import-data)) | `redirect("/data?…")` with the counts or the error |
 | `login` | `next` (bound, `safeNextPath`), `password` (form field, `checkPassword`) | sets the session cookie; a wrong password waits 1 s and sets nothing | `redirect(next)`, or `redirect("/login?error=1…")` |
 | `logout` | none | deletes the session cookie | `redirect("/login")` |
 
-Arguments are attached with `action.bind(null, …)` in Server Components, so forms carry no input fields of their own, apart from the login form's password. All ids are Nightjar's internal ids, except `addMovie.tmdbId` and `addShow.tmdbId`.
+Arguments are attached with `action.bind(null, …)` in Server Components, so forms carry no input fields of their own, apart from the login form's password and the import form's file. All ids are Nightjar's internal ids, except `addMovie.tmdbId` and `addShow.tmdbId`.
 
 ## TMDB integration
 
@@ -286,6 +307,7 @@ Call budget per operation:
 | Add movie | 0 |
 | Add show | 1 + ⌈(seasons not in 1–20) / 20⌉ |
 | Daily sync | per show: 1, plus 1 if more than one new season appeared; ended/canceled shows: 0, except once every 30 days. Plus 1 per watchlisted movie without details, once per movie |
+| Import | per show in the file not already on the watchlist: the same as adding it. Movies: 0 (their details come with the next sync) |
 | Opening a show page | 1 the first time for each show (its cast), 0 afterwards |
 | Opening a movie page | 1 if the sync hasn't fetched its details yet, 0 afterwards |
 | Rendering any other page | 0 |
@@ -353,6 +375,7 @@ Call budget per operation:
 - **Optional single password, no users.** See [Authentication](#authentication). Without `NIGHTJAR_PASSWORD`, network reachability is the only protection: `npm run dev` and `npm start` bind to `127.0.0.1` (`-H 127.0.0.1` in `package.json`). Passing `-- -H 0.0.0.0`, or running `next dev`/`next start` without the scripts (Next's default is `0.0.0.0`), lets anyone on the network read and change the data. The Docker image always listens on `0.0.0.0` inside the container (`HOSTNAME=0.0.0.0`), so there the `-p` port mapping decides who can reach it. Either way every request acts as user 1.
 - **Server Actions are public POST endpoints.** Every action validates argument types and ranges (`assertId`, `assertBoolean`, `assertTitle` ≤ 500 characters, `assertYear` 1800–3000, `assertImagePath` matching `^/[\w.-]{1,200}$`). Malformed input throws before reaching the database.
 - **Movie details come from the client.** `addMovie` accepts title, year and poster path from the bound form data rather than re-fetching from TMDB. That's what makes adding free, but a crafted request could save a wrong title or poster for a TMDB id. The values are type- and shape-checked, rendered as text by React, and the poster path can only point at `image.tmdb.org/t/p/…`. For a single-user local tool, the 0-call add was judged worth it.
+- **Uploads:** `importData` is the only action that takes a file. Next's `serverActions.bodySizeLimit` is raised to 6 MB for it (`next.config.ts`; the default is 1 MB), the action refuses files over 5 MB, and `importCsv` refuses more than 100,000 rows and validates every field before writing. Titles are written to the CSV as they are, so a spreadsheet could read one that starts with `=` as a formula; they come from TMDB, and escaping them would break the round trip.
 - **SQL injection:** all values are bound parameters. The only SQL assembled at runtime is `scopeFilter` (fixed fragments chosen by a typed `kind`) and the constant `FINISHED_RECHECK_DAYS`.
 - **Secrets:** `TMDB_TOKEN` is only read on the server and isn't prefixed `NEXT_PUBLIC_`, so it never reaches the browser bundle. `.env*` files are gitignored except `.env.example`.
 - **Outbound requests** go only to `api.themoviedb.org` (from the server) and `image.tmdb.org` (from the browser). External links use `rel="noreferrer"`.
@@ -385,12 +408,15 @@ Nightjar is sized for one person and one machine, and the constraints are delibe
 
 ## Testing
 
-`npm test` runs 86 Vitest tests in 12 files, all on an in-memory database (`openDb(":memory:")`), with a fake `TmdbClient` or `fetch` injected wherever TMDB is involved, so no network is needed.
+`npm test` runs 100 Vitest tests in 15 files, all on an in-memory database (`openDb(":memory:")`), with a fake `TmdbClient` or `fetch` injected wherever TMDB is involved, so no network is needed.
 
 | File | Covers |
 | --- | --- |
 | `auth.test.ts` (5) | auth off when `NIGHTJAR_PASSWORD` is unset or empty, exact password match, token expiry, tokens rejected after a password change or when tampered with or malformed, `safeNextPath` |
 | `db.test.ts` (5) | schema and user seeding, re-running migrations is a no-op, creating and reopening the file, WAL, foreign keys, the `watch_events` CHECK |
+| `csv.test.ts` (4) | quoting only when needed, round trip of commas, quotes and line breaks, LF endings, byte-order mark, blank lines, unterminated quotes |
+| `export.test.ts` (3) | header-only file, movie/show/episode rows with their timestamps, removed titles and other users left out |
+| `import.test.ts` (7) | round trip into an empty instance (same export, list order and progress; 1 call per show), second import is a no-op with no calls, merge keeps existing dates and details, shows already on the watchlist aren't re-fetched, season/number fallback and unmatched episodes, a failing show doesn't stop the rest, malformed files rejected with the row number before any write |
 | `dates.test.ts` (3) | local date format, year extraction, the release rule including empty and `NULL` dates |
 | `tmdb.test.ts` (12) | auth header, language and params, 429 retry (`Retry-After`, limit), 401 message, missing token, season appending (20-item split, over-20 guard), movie details with credits in one call, show cast from `aggregate_credits`, image URLs, TMDB page links |
 | `search.test.ts` (9) | release filter, ratings (0 votes = none), 2-character minimum, cache ignoring case and spacing, TTL, cached results re-filtered by date, 10-result cap after filtering, TV mapping, separate movie and TV caches |
@@ -402,7 +428,7 @@ Nightjar is sized for one person and one machine, and the constraints are delibe
 | `ratings.test.ts` (5) | Top 5 order (unrated dropped, ties kept in order), decade lists (threshold, unrated and yearless items, order), decade labels, rating format |
 | `sync.test.ts` (14) | unchanged show costs 1 call with `[latest, latest+1]`, new episode or season, multi-season jump (second call), status, rating, backdrop and overview refresh, movies without details fetched once, `showsToSync` (30-day recheck, watchlist scoping), continuing past failures, all-fail not recorded, lock exclusion and release, stale-lock takeover, due calculation |
 
-**Not automated:** components and pages, the Server Action wrappers, `proxy.ts`, the login page and actions, the scheduler and `instrumentation.ts`, and `error.tsx`. There's no end-to-end suite. Manual checks so far:
+**Not automated:** components and pages, the Server Action wrappers, the export route handler, `proxy.ts`, the login page and actions, the scheduler and `instrumentation.ts`, and `error.tsx`. There's no end-to-end suite. Manual checks so far:
 
 | Area (setup) | Checked | Not checked |
 | --- | --- | --- |
@@ -414,6 +440,7 @@ Nightjar is sized for one person and one machine, and the constraints are delibe
 | Movie page (prod build, copy of a real DB) | opening from a card; details stored on the first visit and served without TMDB afterwards (rejected token); inline error with a rejected token; prefetch doesn't fetch; Watched checkbox; removal through the dialog back to `/movies`; not-found for unknown ids; dark theme | — |
 | Colour palettes (dev) | switching, kept across a reload with no flash, select shows the stored palette; Fiery dark (dashboard), Crimson light (show page), Princeton dark (movie page); no horizontal scrolling at 390 px on every page | every palette on every page |
 | Decade Top 5 (prod build, seeded DB) | correct lists, labels and rows; random pick across reloads on `/` and `/movies` | switching with the dropdown, phone width |
+| Export and import (prod build, copy of a real DB and an empty DB, `curl`, real TMDB) | export headers and file; import through the form's no-JavaScript POST (77 movies, 11 shows, 844 episodes in 3.5 s); re-export byte-identical; second import "Nothing new to import"; a non-Nightjar file shows its error; result messages; footer link | the page in a browser, with a password set |
 | Password (prod build, empty DB, `curl`) | signed-out pages, RSC requests and query strings → `/login?next=…`; signed-out action POST → 401; login page assets load; wrong password → `?error=1` after ~1 s; right one sets the cookie (`Secure` only with `X-Forwarded-Proto: https`) and follows `next`; **Log out** shown and clears the cookie; forged cookie rejected; without a password everything is open, no **Log out** | signing in through a real browser |
 
 ## Maintenance notes

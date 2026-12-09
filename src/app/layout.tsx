@@ -61,6 +61,9 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
           <Suspense fallback={null}>
             <LogOut />
           </Suspense>
+          <Link href="/data" className="underline hover:text-foreground">
+            Export / import
+          </Link>
           <p>v{APP_VERSION}</p>
           <p>
             Data and images from{" "}

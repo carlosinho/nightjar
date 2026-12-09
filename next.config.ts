@@ -5,6 +5,10 @@ const nextConfig: NextConfig = {
   // because `next start` (npm start) doesn't support standalone output.
   output: process.env.NIGHTJAR_STANDALONE === "1" ? "standalone" : undefined,
   cacheComponents: true,
+  experimental: {
+    // Room for an import upload (capped at 5 MB in app/data/actions.ts) plus multipart overhead.
+    serverActions: { bodySizeLimit: "6mb" },
+  },
   partialPrefetching: true,
   images: {
     // TMDB already serves posters at fixed sizes, so skip Next's optimizer.

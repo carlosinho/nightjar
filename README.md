@@ -92,6 +92,17 @@ A check makes about one TMDB call per running show on your watchlist. Ended and 
 - Changing the password signs out every browser.
 - Without `NIGHTJAR_PASSWORD` the app is open, as it was before.
 
+### Export and import (`/data`)
+
+Linked as **Export / import** in the footer. Moves your lists from one Nightjar instance to another.
+
+- **Export CSV** downloads one file, `nightjar-YYYY-MM-DD.csv`. It has a row per watchlisted movie and show (with the date you added it, and for movies the date you watched it) and a row per watched episode (show, season, episode, TMDB episode id, date watched). Unwatched episodes aren't listed. Shows and movies you removed from your lists aren't included.
+- **Import** takes such a file and adds it to what's already there. Nothing is removed or overwritten: titles already on your lists keep their dates and details, and importing the same file twice changes nothing.
+- Importing needs a working `TMDB_TOKEN`. Each show not already on your list is loaded from TMDB with all its episodes (1–2 calls per show, as when adding it by hand), so a long list can take a while. Movies are saved from the file with no TMDB call, and their details arrive with the next sync (or **Check now**).
+- The page reports what was added. Shows TMDB couldn't load are counted, and importing the file again retries them. Watched episodes that TMDB no longer lists (Nightjar keeps them, see [ARCHITECTURE.md](ARCHITECTURE.md#key-invariants)) can't be matched on the new instance and are reported as skipped.
+- Files are limited to 5 MB, roughly 90,000 rows.
+- `added_at` and `watched_at` are UTC timestamps, `YYYY-MM-DD HH:MM:SS`. The file is meant for moving data between instances, not for importing from other trackers.
+
 ## Tech stack
 
 | Part | Choice |
@@ -173,10 +184,11 @@ Detailed run instructions in [DOCKER.md](DOCKER.md).
 - **Back up** while the app is running with `sqlite3 data/nightjar.db ".backup nightjar-backup.db"`, or stop the server and copy all three files.
 - **Start over** by stopping the server and deleting `data/nightjar.db*`. The schema is recreated on the next start.
 - Movie and show details are cached copies of TMDB data. Your own data is the watchlist rows and the watch history.
+- To move your lists to another instance, use **Export / import** in the footer (see [Export and import](#export-and-import-data)). A database backup is the complete copy; the export leaves out removed titles and anything TMDB can supply again.
 
 ## Routes and server actions
 
-There is no REST or JSON API and there are no route handlers. Pages are server-rendered, and every change goes through a Next.js Server Action that re-renders the current page afterwards.
+There is no REST or JSON API. The only route handler is the CSV download at `/data/export`. Pages are server-rendered, and every change goes through a Next.js Server Action that re-renders the current page afterwards.
 
 | Route | Purpose | Query parameters |
 | --- | --- | --- |
@@ -185,6 +197,8 @@ There is no REST or JSON API and there are no route handlers. Pages are server-r
 | `/tv` | TV watchlist and TV search | `q`: search text |
 | `/tv/[showId]` | One show's details and episodes. `showId` is Nightjar's internal show id, not the TMDB id. Unknown or removed shows render the not-found page. The first visit makes 1 TMDB call, for the cast. | `season`: which season to expand |
 | `/movies` | Movie watchlist and movie search | `q`: search text |
+| `/data` | Export and import. | after an import: `movies`, `shows`, `episodes`, `unmatchedEpisodes`, `failedShows` (counts); `error`: why the file was rejected |
+| `/data/export` | Route handler (GET) that downloads the CSV export | none |
 | `/movies/[movieId]` | One movie's details. `movieId` is Nightjar's internal movie id. Unknown or removed movies render the not-found page. The first visit makes 1 TMDB call if the sync hasn't fetched the details yet. | none |
 
 | Server Action | File | TMDB calls |
@@ -193,6 +207,7 @@ There is no REST or JSON API and there are no route handlers. Pages are server-r
 | `addShow` | `src/app/tv/actions.ts` | 1 for shows with up to 20 seasons, plus 1 per further 20 |
 | `removeShow`, `markEpisode`, `markUpTo`, `markSeason`, `markShow` | `src/app/tv/actions.ts` | 0 |
 | `syncNow` (the **Check now** button) | `src/app/tv/actions.ts` | about 1 per show being checked, plus 1 per movie whose details haven't been fetched yet (once each) |
+| `importData` (the **Import** button) | `src/app/data/actions.ts` | 1–2 per show in the file that isn't already on your list |
 | `login`, `logout` | `src/app/login/actions.ts` | 0 |
 
 Arguments and behaviour are documented in [ARCHITECTURE.md](ARCHITECTURE.md#routes-and-server-actions).
@@ -204,12 +219,15 @@ src/
   instrumentation.ts        starts the daily-check scheduler when the server boots
   proxy.ts                  sends signed-out requests to /login when NIGHTJAR_PASSWORD is set
   app/
-    layout.tsx              header with logo + name (name hidden on narrow screens; links to /), TV shows / Movies tabs, colour theme dropdown, theme toggle, footer with Log out, the app version and TMDB attribution
+    layout.tsx              header with logo + name (name hidden on narrow screens; links to /), TV shows / Movies tabs, colour theme dropdown, theme toggle, footer with Log out, Export / import, the app version and TMDB attribution
     session.ts              reads the session cookie for Server Actions and the footer
     page.tsx                dashboard: to-watch shows and movies
     icon.png                logo, also used as the favicon
     error.tsx               error boundary ("Something went wrong" + Try again)
     not-found.tsx           not-found page
+    data/page.tsx           export link and import form
+    data/actions.ts         importData Server Action
+    data/export/route.ts    CSV download
     login/page.tsx          password form
     login/actions.ts        login and logout Server Actions
     movies/page.tsx         movie search + watchlist
@@ -229,6 +247,8 @@ src/
     show-details.ts         fetches a show's cast once
     ratings.ts              Top 5 and per-decade list selection, rating formatting
     sync.ts, scheduler.ts   daily new-episode check
+    csv.ts                  CSV writer and parser
+    export.ts, import.ts    CSV export and merging import
     dates.ts, validate.ts   date helpers, Server Action argument checks
     auth.ts                 password check and signed session tokens
     version.ts              app version, read from package.json
