@@ -9,6 +9,7 @@ import { PaletteSelect } from "@/components/palette-select";
 import { themeScript } from "@/components/theme";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { configuredPassword } from "@/lib/auth";
+import { APP_VERSION } from "@/lib/version";
 import logo from "./icon.png";
 import { logout } from "./login/actions";
 import { isSignedIn } from "./session";
@@ -60,6 +61,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
           <Suspense fallback={null}>
             <LogOut />
           </Suspense>
+          <p>v{APP_VERSION}</p>
           <p>
             Data and images from{" "}
             <a href="https://www.themoviedb.org/" className="underline" target="_blank" rel="noreferrer">

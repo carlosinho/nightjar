@@ -38,9 +38,7 @@ Working roadmap and to-do list for Nightjar. For what the app does see [README.m
 - [x] **Additions to top 5** - On the dashboard, `/tv` and `/movies`: **Top 5 All Time** plus **Top 5 of the 80s** / **of the 2010s** for every decade with at least five titles that can appear in a Top 5 (rated; shows with a released episode left). Movies by release year, shows by first air year. A random list on every load, switched with a `<select>` that replaces the heading (`TopPicksSwitcher`, the only new client code); all rows rendered on the server.
 - [x] **Single-password auth** - Optional `NIGHTJAR_PASSWORD`; unset keeps the app open as before. `proxy.ts` redirects signed-out pages to `/login?next=…` and answers signed-out Server Action POSTs with 401, and every action also calls `assertSignedIn()`. Stateless 30-day `HttpOnly`/`SameSite=Lax` cookie signed with an HMAC keyed by the password (changing it signs everyone out), `Secure` behind HTTPS. A wrong password waits 1 s. **Log out** text link at the bottom left of the footer. No new dependencies or migrations. Enables running on a VPS behind an HTTPS reverse proxy (README → Deployment).
 - [x] Add missing Docker files to have it hosted in Docker Hub.
-- [ ] Version tracking/source of truth.
-  - Let's have one source of truth for the app version (one file where it can be bumped) and also let's show it in the app footer, next to log out.
-  - The current version is 0.2.4.
+- [x] **Version tracking** - `version` in `package.json` is the one place the app version is bumped; `lib/version.ts` reads it and the footer shows it on every page.
 - [ ] Exports/imports.
   - We need some way to export all the movie and show info as CSV (specifically challenging for shows that have multiple episodes that can be watched). 
   - Similarly, we need to be able to import that data back in (on another instance of Nightjar).

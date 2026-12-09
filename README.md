@@ -204,7 +204,7 @@ src/
   instrumentation.ts        starts the daily-check scheduler when the server boots
   proxy.ts                  sends signed-out requests to /login when NIGHTJAR_PASSWORD is set
   app/
-    layout.tsx              header with logo + name (name hidden on narrow screens; links to /), TV shows / Movies tabs, colour theme dropdown, theme toggle, footer with TMDB attribution and Log out
+    layout.tsx              header with logo + name (name hidden on narrow screens; links to /), TV shows / Movies tabs, colour theme dropdown, theme toggle, footer with Log out, the app version and TMDB attribution
     session.ts              reads the session cookie for Server Actions and the footer
     page.tsx                dashboard: to-watch shows and movies
     icon.png                logo, also used as the favicon
@@ -231,6 +231,7 @@ src/
     sync.ts, scheduler.ts   daily new-episode check
     dates.ts, validate.ts   date helpers, Server Action argument checks
     auth.ts                 password check and signed session tokens
+    version.ts              app version, read from package.json
     *.test.ts               Vitest tests
 scripts/tmdb-spike.mjs      one-off check of the TMDB behaviour the app relies on
 Dockerfile                  Docker image (standalone build on Node 22)
