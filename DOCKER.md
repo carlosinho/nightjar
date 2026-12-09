@@ -11,7 +11,7 @@ docker run -d \
   carlosinho/nightjar:latest
 ```
 
-Then open `http://<your-machine>:3000`.
+Then open `http://YOUR_SERVER_IP:3000`.
 
 - **Keep `NIGHTJAR_PASSWORD`.** `-p 3000:3000` makes the app reachable from your whole network, and without a password anyone who can reach the port can read and change your watchlist. To keep it reachable from this machine only, publish the port as `-p 127.0.0.1:3000:3000` instead.
 - **Your data** is in the `nightjar-data` volume, at `/app/data/nightjar.db` inside the container. It survives restarts, updates and removing the container. Leave `NIGHTJAR_DB` unset so the database stays in the volume, and run only one container per volume (see [Deployment](#deployment)).
@@ -19,6 +19,21 @@ Then open `http://<your-machine>:3000`.
 - **The server log**, including the daily `[sync]` lines, is in `docker logs -f nightjar`. `docker ps` shows the container as `healthy` once it answers requests.
 - **On a VPS**, publish the port on `127.0.0.1` and put an HTTPS reverse proxy in front of it, exactly as described in [Deployment](#deployment). It must pass on the original `Host` header and send `X-Forwarded-Proto: https`.
 - **Check your token** with `docker exec nightjar node -e "fetch('https://api.themoviedb.org/3/configuration',{headers:{Authorization:'Bearer '+process.env.TMDB_TOKEN}}).then(r=>console.log(r.status===200?'token OK':'TMDB said '+r.status))"`.
+
+If port `3000` is already used on the server, change the host side of `-p`. For example, this maps host port `40172` to the container's internal port `3000`:
+
+```bash
+docker run -d \
+  --name nightjar \
+  --restart unless-stopped \
+  -p 40172:3000 \
+  -e TMDB_TOKEN='your-tmdb-api-read-access-token' \
+  -e NIGHTJAR_PASSWORD='replace-this-with-a-real-password' \
+  -v nightjar-data:/app/data \
+  carlosinho/nightjar:latest
+```
+
+Then open `http://YOUR_SERVER_IP:40172`.
 
 **Updating** to the latest release keeps your data, because it lives in the volume. Schema migrations run on startup.
 
