@@ -37,6 +37,9 @@ Working roadmap and to-do list for Nightjar. For what the app does see [README.m
   - Princeton Red: #220901, #621708, #941b0c, #bc3908, #f6aa1c
 - [x] **Additions to top 5** - On the dashboard, `/tv` and `/movies`: **Top 5 All Time** plus **Top 5 of the 80s** / **of the 2010s** for every decade with at least five titles that can appear in a Top 5 (rated; shows with a released episode left). Movies by release year, shows by first air year. A random list on every load, switched with a `<select>` that replaces the heading (`TopPicksSwitcher`, the only new client code); all rows rendered on the server.
 - [x] **Single-password auth** - Optional `NIGHTJAR_PASSWORD`; unset keeps the app open as before. `proxy.ts` redirects signed-out pages to `/login?next=…` and answers signed-out Server Action POSTs with 401, and every action also calls `assertSignedIn()`. Stateless 30-day `HttpOnly`/`SameSite=Lax` cookie signed with an HMAC keyed by the password (changing it signs everyone out), `Secure` behind HTTPS. A wrong password waits 1 s. **Log out** text link at the bottom left of the footer. No new dependencies or migrations. Enables running on a VPS behind an HTTPS reverse proxy (README → Deployment).
+- [ ] Exports/imports.
+  - We need some way to export all the movie and show info as CSV (specifically challenging for shows that have multiple episodes that can be watched). 
+  - Similarly, we need to be able to import that data back in (on another instance of Nightjar).
 - [ ] Performance optimizations
   - Manly when it comes to UX and web metrics. For example, I got these warnings from the server: 
     - Image with src "https://image.tmdb.org/t/p/w342/bjiS5ipwxb9JFy3XRRN4OAilSeX.jpg" was detected as the Largest Contentful Paint (LCP). Please add the `loading="eager"` property if this image is above the fold.

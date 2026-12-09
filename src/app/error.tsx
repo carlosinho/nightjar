@@ -11,7 +11,7 @@ export default function Error({ error, retry }: { error: unknown; retry: () => v
     <section className="space-y-3">
       <h1 className="text-3xl font-bold tracking-tight">Something went wrong</h1>
       <p className="text-sm text-muted">
-        If you were adding a show, TMDB may be unreachable. Check your connection and the TMDB_TOKEN in .env.local.
+        If you were adding a show, TMDB may be unreachable. Check your connection and TMDB_TOKEN.
       </p>
       <button
         type="button"

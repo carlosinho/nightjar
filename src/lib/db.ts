@@ -32,7 +32,8 @@ const globalForDb = globalThis as unknown as { nightjarDb?: Db };
 
 export function getDb(): Db {
   globalForDb.nightjarDb ??= openDb(
-    process.env.NIGHTJAR_DB ?? path.join(process.cwd(), "data", "nightjar.db"),
+    // turbopackIgnore keeps a local database out of the standalone build's file trace.
+    process.env.NIGHTJAR_DB ?? path.join(/* turbopackIgnore: true */ process.cwd(), "data", "nightjar.db"),
   );
   return globalForDb.nightjarDb;
 }

@@ -1,6 +1,9 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
+  // Self-contained server in .next/standalone for the Docker image. Only the Dockerfile sets this,
+  // because `next start` (npm start) doesn't support standalone output.
+  output: process.env.NIGHTJAR_STANDALONE === "1" ? "standalone" : undefined,
   cacheComponents: true,
   partialPrefetching: true,
   images: {

@@ -125,7 +125,7 @@ export function createTmdbClient(options: ClientOptions = {}) {
   async function get<T>(path: string, params: Record<string, string> = {}): Promise<T> {
     // Read env lazily so importing this module never fails when the token is missing.
     const token = options.token ?? process.env.TMDB_TOKEN;
-    if (!token) throw new TmdbError("TMDB_TOKEN is not set. Add it to .env.local.");
+    if (!token) throw new TmdbError("TMDB_TOKEN is not set. Add it to .env.local, or pass it to the container.");
 
     const url = new URL(API_BASE + path);
     url.searchParams.set("language", options.language ?? process.env.TMDB_LANGUAGE ?? "en-US");
@@ -142,7 +142,7 @@ export function createTmdbClient(options: ClientOptions = {}) {
         continue;
       }
       if (res.status === 401) {
-        throw new TmdbError("TMDB rejected the API token. Check TMDB_TOKEN in .env.local.", 401);
+        throw new TmdbError("TMDB rejected the API token. Check TMDB_TOKEN.", 401);
       }
       throw new TmdbError(`TMDB ${res.status} for ${path}`, res.status);
     }
