@@ -10,6 +10,7 @@ import {
   setMovieWatched,
   watchlistMovieTmdbIds,
 } from "./movies";
+import { setUserRating } from "./user-ratings";
 
 const streetFighter1994 = { tmdbId: 11667, title: "Street Fighter", releaseYear: 1994, posterPath: "/sf94.jpg", backdropPath: "/sf94-wide.jpg", rating: 4.4 };
 const streetFighter2026 = { tmdbId: 9000, title: "Street Fighter", releaseYear: 2026, posterPath: null, backdropPath: null, rating: null };
@@ -100,7 +101,7 @@ describe("movie detail", () => {
     const id = addMovieToWatchlist(db, USER, streetFighter1994);
     setMovieWatched(db, USER, id, true);
 
-    expect(getMovieDetail(db, USER, id)).toEqual({ id, ...streetFighter1994, watched: true, details: null });
+    expect(getMovieDetail(db, USER, id)).toEqual({ id, ...streetFighter1994, watched: true, details: null, userRating: null });
 
     saveMovieDetails(db, id, details, { rating: 4.5, backdropPath: "/wide.jpg" });
     expect(getMovieDetail(db, USER, id)).toMatchObject({ rating: 4.5, backdropPath: "/wide.jpg", details });
@@ -126,6 +127,13 @@ describe("movie detail", () => {
 
     saveMovieDetails(db, b, details, { rating: null, backdropPath: null });
     expect(moviesToFetch(db)).toEqual([]);
+  });
+
+  it("includes the user's own rating", () => {
+    const id = addMovieToWatchlist(db, USER, streetFighter1994);
+    setUserRating(db, USER, "movie", id, 4);
+
+    expect(getMovieDetail(db, USER, id)).toMatchObject({ rating: 4.4, userRating: 4 });
   });
 
   it("is null for movies that aren't on the watchlist", () => {

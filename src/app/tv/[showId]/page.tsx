@@ -3,8 +3,8 @@ import { notFound } from "next/navigation";
 import { connection } from "next/server";
 import { Suspense } from "react";
 import { CastList } from "@/components/cast-list";
-import { Chip } from "@/components/chip";
-import { Breadcrumb, Hero, heroLinkClass } from "@/components/hero";
+import { Chip, chipLinkClass } from "@/components/chip";
+import { Breadcrumb, Hero } from "@/components/hero";
 import { Rating } from "@/components/media-list";
 import { Poster } from "@/components/poster";
 import { RemoveButton } from "@/components/remove-button";
@@ -63,12 +63,14 @@ async function Show({ params, searchParams }: Pick<PageProps<"/tv/[showId]">, "p
               {show.name} {show.firstAirYear && <span className="font-normal text-muted">({show.firstAirYear})</span>}
             </h1>
             <div className="flex flex-wrap gap-2">
-              <Chip>Series</Chip>
               {show.rating !== null && (
                 <Chip>
                   <Rating rating={show.rating} />
                 </Chip>
               )}
+              <a href={tmdbShowUrl(show.tmdbId)} target="_blank" rel="noreferrer" className={chipLinkClass}>
+                TMDB ↗
+              </a>
               {seasonCount > 0 && <Chip>{seasonCount === 1 ? "1 season" : `${seasonCount} seasons`}</Chip>}
               {show.status && <Chip>{show.status}</Chip>}
               {allWatched && <Chip>Caught up</Chip>}
@@ -88,12 +90,6 @@ async function Show({ params, searchParams }: Pick<PageProps<"/tv/[showId]">, "p
                   </SubmitButton>
                 </form>
               )}
-              <a href={tmdbShowUrl(show.tmdbId)} target="_blank" rel="noreferrer" className={heroLinkClass}>
-                TMDB ↗
-              </a>
-              <form action={removeShow.bind(null, show.id)}>
-                <RemoveButton name={show.name} large />
-              </form>
             </div>
           </div>
         </header>
@@ -127,6 +123,11 @@ async function Show({ params, searchParams }: Pick<PageProps<"/tv/[showId]">, "p
       <Suspense fallback={<p className="text-sm text-muted">Loading cast…</p>}>
         <Cast show={show} />
       </Suspense>
+
+      {/* Kept low-key at the bottom; it still asks for confirmation. */}
+      <form action={removeShow.bind(null, show.id)} className="border-t border-line pt-6">
+        <RemoveButton name={show.name} labelled />
+      </form>
     </>
   );
 }

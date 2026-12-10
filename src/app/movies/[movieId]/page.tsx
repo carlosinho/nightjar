@@ -2,18 +2,19 @@ import { notFound } from "next/navigation";
 import { connection } from "next/server";
 import { Fragment, Suspense } from "react";
 import { CastList } from "@/components/cast-list";
-import { Chip } from "@/components/chip";
-import { Breadcrumb, Hero, heroLinkClass } from "@/components/hero";
+import { Chip, chipLinkClass } from "@/components/chip";
+import { Breadcrumb, Hero } from "@/components/hero";
 import { Rating } from "@/components/media-list";
 import { Poster } from "@/components/poster";
 import { RemoveButton } from "@/components/remove-button";
 import { SectionHeading } from "@/components/section-heading";
+import { StarRating } from "@/components/star-rating";
 import { SubmitButton } from "@/components/submit-button";
 import { DEFAULT_USER_ID, getDb } from "@/lib/db";
 import { ensureMovieDetails } from "@/lib/movie-details";
 import { formatRuntime, getMovieDetail, type MovieDetail } from "@/lib/movies";
 import { tmdbMovieUrl } from "@/lib/tmdb";
-import { markMovieWatched, removeMovie } from "../actions";
+import { markMovieWatched, rateMovie, removeMovie } from "../actions";
 
 export default function MoviePage({ params }: PageProps<"/movies/[movieId]">) {
   return (
@@ -51,12 +52,14 @@ async function Movie({ params }: Pick<PageProps<"/movies/[movieId]">, "params">)
               {movie.title} {movie.releaseYear && <span className="font-normal text-muted">({movie.releaseYear})</span>}
             </h1>
             <div className="flex flex-wrap gap-2">
-              <Chip>Movie</Chip>
               {movie.rating !== null && (
                 <Chip>
                   <Rating rating={movie.rating} />
                 </Chip>
               )}
+              <a href={tmdbMovieUrl(movie.tmdbId)} target="_blank" rel="noreferrer" className={chipLinkClass}>
+                TMDB ↗
+              </a>
             </div>
             <div className="flex flex-wrap items-center gap-2 pt-2">
               <form action={markMovieWatched.bind(null, movie.id, !movie.watched)}>
@@ -69,12 +72,9 @@ async function Movie({ params }: Pick<PageProps<"/movies/[movieId]">, "params">)
                   {movie.watched ? "✓ Watched" : "Mark watched"}
                 </SubmitButton>
               </form>
-              <a href={tmdbMovieUrl(movie.tmdbId)} target="_blank" rel="noreferrer" className={heroLinkClass}>
-                TMDB ↗
-              </a>
-              <form action={removeMovie.bind(null, movie.id, true)}>
-                <RemoveButton name={movie.title} large />
-              </form>
+              {movie.watched && (
+                <StarRating stars={movie.userRating} action={rateMovie.bind(null, movie.id)} title={movie.title} />
+              )}
             </div>
           </div>
         </header>
@@ -84,6 +84,11 @@ async function Movie({ params }: Pick<PageProps<"/movies/[movieId]">, "params">)
       <Suspense fallback={<p className="text-sm text-muted">Loading details…</p>}>
         <Details movie={movie} />
       </Suspense>
+
+      {/* Kept low-key at the bottom; it still asks for confirmation. */}
+      <form action={removeMovie.bind(null, movie.id, true)} className="border-t border-line pt-6">
+        <RemoveButton name={movie.title} labelled />
+      </form>
     </>
   );
 }

@@ -4,8 +4,17 @@ import { refresh } from "next/cache";
 import { redirect } from "next/navigation";
 import { assertSignedIn } from "@/app/session";
 import { DEFAULT_USER_ID, getDb } from "@/lib/db";
-import { addMovieToWatchlist, removeMovieFromWatchlist, setMovieWatched, type MovieInput } from "@/lib/movies";
-import { assertBoolean, assertId, assertImagePath, assertRating, assertTitle, assertYear } from "@/lib/validate";
+import { addMovieToWatchlist, getMovieDetail, removeMovieFromWatchlist, setMovieWatched, type MovieInput } from "@/lib/movies";
+import { setUserRating } from "@/lib/user-ratings";
+import {
+  assertBoolean,
+  assertId,
+  assertImagePath,
+  assertRating,
+  assertStars,
+  assertTitle,
+  assertYear,
+} from "@/lib/validate";
 
 /** Saves the movie from its search result, so adding costs no TMDB calls. */
 export async function addMovie(movie: MovieInput) {
@@ -33,5 +42,16 @@ export async function removeMovie(movieId: number, leavePage: boolean) {
 export async function markMovieWatched(movieId: number, watched: boolean) {
   await assertSignedIn();
   setMovieWatched(getDb(), DEFAULT_USER_ID, assertId(movieId), assertBoolean(watched));
+  refresh();
+}
+
+/** The user's own 1–5 stars, or null to clear them. Only a watched movie on the watchlist can be rated. */
+export async function rateMovie(movieId: number, stars: number | null) {
+  await assertSignedIn();
+  const id = assertId(movieId);
+  const value = assertStars(stars);
+  const db = getDb();
+  if (!getMovieDetail(db, DEFAULT_USER_ID, id)?.watched) throw new Error("Only watched movies can be rated");
+  setUserRating(db, DEFAULT_USER_ID, "movie", id, value);
   refresh();
 }

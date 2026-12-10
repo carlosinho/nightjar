@@ -18,6 +18,7 @@ describe("database", () => {
       "episodes",
       "movies",
       "shows",
+      "user_ratings",
       "users",
       "watch_events",
       "watchlist_movies",
@@ -64,5 +65,15 @@ describe("database", () => {
 
     expect(() => db.prepare("INSERT INTO watch_events (user_id) VALUES (1)").run()).toThrow(/CHECK/);
     expect(() => db.prepare("INSERT INTO watch_events (user_id, movie_id) VALUES (1, 1)").run()).not.toThrow();
+  });
+
+  it("requires a rating to point at exactly one movie or show, with 1–5 stars", () => {
+    const db = openDb(":memory:");
+    db.prepare("INSERT INTO movies (id, tmdb_id, title) VALUES (1, 100, 'Movie')").run();
+
+    expect(() => db.prepare("INSERT INTO user_ratings (user_id, stars) VALUES (1, 3)").run()).toThrow(/CHECK/);
+    expect(() => db.prepare("INSERT INTO user_ratings (user_id, movie_id, stars) VALUES (1, 1, 0)").run()).toThrow(/CHECK/);
+    expect(() => db.prepare("INSERT INTO user_ratings (user_id, movie_id, stars) VALUES (1, 1, 6)").run()).toThrow(/CHECK/);
+    expect(() => db.prepare("INSERT INTO user_ratings (user_id, movie_id, stars) VALUES (1, 1, 5)").run()).not.toThrow();
   });
 });

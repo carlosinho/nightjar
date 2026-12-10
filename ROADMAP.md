@@ -40,6 +40,7 @@ Working roadmap and to-do list for Nightjar. For what the app does see [README.m
 - [x] Add missing Docker files to have it hosted in Docker Hub.
 - [x] Version tracking - `version` in `package.json` is the one place the app version is bumped; `lib/version.ts` reads it and the footer shows it on every page.
 - [x] Exports/imports - `/data` page: CSV export of watchlists and watch history, and a merging import for moving to another instance.
+- [x] User ratings - 1–5 stars on watched movies (migration 2, `user_ratings`; shows ready but not exposed).
 - [ ] Performance optimizations
   - Manly when it comes to UX and web metrics. For example, I got these warnings from the server: 
     - Image with src "https://image.tmdb.org/t/p/w342/bjiS5ipwxb9JFy3XRRN4OAilSeX.jpg" was detected as the Largest Contentful Paint (LCP). Please add the `loading="eager"` property if this image is above the fold.
@@ -49,13 +50,15 @@ Working roadmap and to-do list for Nightjar. For what the app does see [README.m
 Recorded ideas, not commitments (previously "Not implemented" in ARCHITECTURE.md):
 
 - [ ] **CSV import** of watch history from other trackers - agreed and deferred.
+- [ ] **User ratings in the export** - add a `stars` column to the CSV, with the import still accepting the current header.
+- [ ] **Show ratings** - the table and `lib/user-ratings.ts` already support shows; needs a `rateShow` action and `<StarRating>` on the show page.
 - [ ] **Multiple users** - single-password auth exists, but there are no accounts: `users` table and `user_id` columns exist, actions and pages hard-code user 1, and `showsToSync` / `last_sync_at` are global.
 - [ ] **Rewatch tracking** - `watch_events` can hold several events per item, but the UI and write paths keep at most one (`WHERE NOT EXISTS` guards).
 - [ ] **Inline error when adding a show fails**, instead of falling through to the route error boundary.
 - [ ] **Periodically refresh older seasons** in the sync, or use `shows.last_episode_tmdb_id` for anything.
 - [ ] **Touch-accessible "Up to here"** - currently hover/keyboard-focus only.
 
-Deliberate non-goals (don't add without revisiting the project's purpose): calendar views, "new since you last looked", unreleased or upcoming titles, where-to-stream data, rating titles yourself, reviews, recommendations, social features. (TMDB's average rating is displayed and orders the Top 5; that's all.)
+Deliberate non-goals (don't add without revisiting the project's purpose): calendar views, "new since you last looked", unreleased or upcoming titles, where-to-stream data, reviews, recommendations, social features. (TMDB's average rating is displayed and orders the Top 5; the user's own stars on watched movies are personal only and order nothing.)
 
 ## Known Issues / Tech Debt
 

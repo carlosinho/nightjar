@@ -11,7 +11,7 @@ Existing trackers bundle social feeds, ratings, recommendations, calendars and s
 - Only **released** content. Unreleased movies, shows that haven't premiered and future episodes are never shown.
 - New-episode detection limited to shows on your watchlist, with as few TMDB calls as possible.
 
-Explicitly out of scope: calendars, "new since you last looked" views, where-to-stream information, rating titles yourself, reviews, recommendations and social features. TMDB's own user rating is shown on cards and picks the Top 5, nothing more.
+Explicitly out of scope: calendars, "new since you last looked" views, where-to-stream information, reviews, recommendations and social features.
 
 ## Features
 
@@ -40,7 +40,9 @@ Planned work, known issues and open decisions are tracked in detail in [ROADMAP.
 
 ### Movie page (`/movies/[movieId]`)
 
-- Header with the movie's backdrop behind it, the poster, the TMDB rating, a **Mark watched** button (it reads **✓ Watched** once watched; click again to unmark), a **TMDB ↗** link to the movie on TMDB, and a trash-can button that removes the movie after a confirmation (keeping history) and returns you to `/movies`.
+- Header with the movie's backdrop behind it, the poster, the TMDB rating, a **TMDB ↗** link to the movie on TMDB beside the rating, and a **Mark watched** button (it reads **✓ Watched** once watched; click again to unmark). The breadcrumb already says it's a movie, so there's no Movie label.
+- At the bottom of the page, a low-key **Remove from watchlist** button removes the movie after a confirmation (keeping history) and returns you to `/movies`.
+- Once the movie is watched, five stars appear next to **✓ Watched**: click the 4th to rate it 4/5, click your current star again to clear the rating. Hovering lights the stars up to the pointer. Your rating is kept if you unmark the movie or remove it (it shows again once it's watched), and it isn't part of the CSV export yet.
 - Below it: the tagline, running time, original language and genres, the overview, the director(s) and writers, and the top 10 billed cast members with their photos and characters.
 - The details are fetched from TMDB once (one call) and stored: by the daily sync after you add the movie, or when you first open the page if that comes sooner. Later visits work offline. If a fetch on opening fails, the page says so and tries again next time.
 
@@ -59,7 +61,8 @@ Planned work, known issues and open decisions are tracked in detail in [ROADMAP.
 
 ### Show page (`/tv/[showId]`)
 
-- Header with the show's backdrop behind it, the poster, the TMDB rating, its TMDB status (e.g. *Returning Series*, *Ended*), a **TMDB ↗** link to the show on TMDB, progress, **Mark all watched / unwatched**, and a trash-can button that removes the show after a confirmation (keeping history) and returns you to `/tv`.
+- Header with the show's backdrop behind it, the poster, the TMDB rating with a **TMDB ↗** link to the show on TMDB beside it, its TMDB status (e.g. *Returning Series*, *Ended*), progress, and **Mark all watched / unwatched**. There's no Series label; the breadcrumb says it.
+- At the bottom of the page, a low-key **Remove from watchlist** button removes the show after a confirmation (keeping history) and returns you to `/tv`.
 - **About**: tagline, genres, overview and creators, refreshed whenever the show is synced (no extra TMDB call).
 - One season is expanded at a time:
   - By default it's the season with your next unwatched episode, or the latest season if you're caught up.
@@ -96,7 +99,7 @@ A check makes about one TMDB call per running show on your watchlist. Ended and 
 
 Linked as **Export / import** in the footer. Moves your lists from one Nightjar instance to another.
 
-- **Export CSV** downloads one file, `nightjar-YYYY-MM-DD.csv`. It has a row per watchlisted movie and show (with the date you added it, and for movies the date you watched it) and a row per watched episode (show, season, episode, TMDB episode id, date watched). Unwatched episodes aren't listed. Shows and movies you removed from your lists aren't included.
+- **Export CSV** downloads one file, `nightjar-YYYY-MM-DD.csv`. It has a row per watchlisted movie and show (with the date you added it, and for movies the date you watched it) and a row per watched episode (show, season, episode, TMDB episode id, date watched). Unwatched episodes aren't listed. Shows and movies you removed from your lists aren't included, and neither are your own star ratings yet.
 - **Import** takes such a file and adds it to what's already there. Nothing is removed or overwritten: titles already on your lists keep their dates and details, and importing the same file twice changes nothing.
 - Importing needs a working `TMDB_TOKEN`. Each show not already on your list is loaded from TMDB with all its episodes (1–2 calls per show, as when adding it by hand), so a long list can take a while. Movies are saved from the file with no TMDB call, and their details arrive with the next sync (or **Check now**).
 - The page reports what was added. Shows TMDB couldn't load are counted, and importing the file again retries them. Watched episodes that TMDB no longer lists (Nightjar keeps them, see [ARCHITECTURE.md](ARCHITECTURE.md#key-invariants)) can't be matched on the new instance and are reported as skipped.
@@ -183,7 +186,7 @@ Detailed run instructions in [DOCKER.md](DOCKER.md).
 - Everything is in the SQLite file, `data/nightjar.db` by default, along with its `-wal` and `-shm` files (WAL mode). The `data/` folder is gitignored.
 - **Back up** while the app is running with `sqlite3 data/nightjar.db ".backup nightjar-backup.db"`, or stop the server and copy all three files.
 - **Start over** by stopping the server and deleting `data/nightjar.db*`. The schema is recreated on the next start.
-- Movie and show details are cached copies of TMDB data. Your own data is the watchlist rows and the watch history.
+- Movie and show details are cached copies of TMDB data. Your own data is the watchlist rows, the watch history and your star ratings.
 - To move your lists to another instance, use **Export / import** in the footer (see [Export and import](#export-and-import-data)). A database backup is the complete copy; the export leaves out removed titles and anything TMDB can supply again.
 
 ## Routes and server actions
@@ -203,7 +206,7 @@ There is no REST or JSON API. The only route handler is the CSV download at `/da
 
 | Server Action | File | TMDB calls |
 | --- | --- | --- |
-| `addMovie`, `removeMovie`, `markMovieWatched` | `src/app/movies/actions.ts` | 0 |
+| `addMovie`, `removeMovie`, `markMovieWatched`, `rateMovie` | `src/app/movies/actions.ts` | 0 |
 | `addShow` | `src/app/tv/actions.ts` | 1 for shows with up to 20 seasons, plus 1 per further 20 |
 | `removeShow`, `markEpisode`, `markUpTo`, `markSeason`, `markShow` | `src/app/tv/actions.ts` | 0 |
 | `syncNow` (the **Check now** button) | `src/app/tv/actions.ts` | about 1 per show being checked, plus 1 per movie whose details haven't been fetched yet (once each) |
@@ -236,7 +239,7 @@ src/
     tv/page.tsx             TV search + watchlist + "Check now"
     tv/[showId]/page.tsx    show page with the episode checklist
     tv/actions.ts           TV Server Actions
-  components/               nav tabs, theme toggle, colour theme dropdown, poster, show and movie grids, Top 5 row with its decade dropdown, hero banner with backdrop and breadcrumb (also used for the home banner), cast list, section heading, chip, debounced search box, search results, submit button, watched checkbox, remove button with confirmation dialog
+  components/               nav tabs, theme toggle, colour theme dropdown, poster, show and movie grids, Top 5 row with its decade dropdown, hero banner with backdrop and breadcrumb (also used for the home banner), cast list, section heading, chip, debounced search box, search results, submit button, watched checkbox, star rating, remove button with confirmation dialog
   lib/
     db.ts, schema.ts        SQLite connection and append-only migrations
     tmdb.ts                 TMDB client
@@ -246,6 +249,7 @@ src/
     movie-details.ts        fetches a movie's page details once
     show-details.ts         fetches a show's cast once
     ratings.ts              Top 5 and per-decade list selection, rating formatting
+    user-ratings.ts         your own 1–5 star ratings (movies; shows ready but unused)
     sync.ts, scheduler.ts   daily new-episode check
     csv.ts                  CSV writer and parser
     export.ts, import.ts    CSV export and merging import
@@ -265,7 +269,7 @@ Dockerfile                  Docker image (standalone build on Node 22)
 | `npm run dev` | Development server on `127.0.0.1:3000` |
 | `npm run build` | Production build |
 | `npm start` | Production server on `127.0.0.1:3000`; needs `npm run build` first |
-| `npm test` | Vitest suite (86 tests; in-memory SQLite and a fake TMDB, so no network needed) |
+| `npm test` | Vitest suite (105 tests; in-memory SQLite and a fake TMDB, so no network needed) |
 | `npm run lint` | ESLint |
 | `npm run spike` | Calls TMDB with your token and prints what it returns for the requests the app depends on |
 

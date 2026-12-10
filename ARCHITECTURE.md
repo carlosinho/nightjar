@@ -8,7 +8,7 @@ This document covers how Nightjar works inside, and why. For what it does and ho
 - **Store everything, show only what's released.** Future episodes and episodes without a date are stored, but every query filters on the local date. When an episode's air date arrives it appears without any sync or extra API call.
 - **Spend TMDB calls deliberately.** Each operation has a fixed call budget (see [TMDB integration](#tmdb-integration)), and the code is shaped around it: speculative season batching, saving movies straight from search results, a search cache, and syncing only running shows.
 - **Derive state, don't store it.** "Watched" for a show, its progress and its next episode are all computed from `episodes` and `watch_events` at read time. The only stored watch state is the event log.
-- **Server-rendered, with minimal client code.** Pages are async Server Components that query SQLite synchronously, and every mutation is a Server Action followed by `refresh()`. Only eight components run in the browser: `Nav`, `SearchBox`, `SubmitButton`, `RemoveButton`, `ThemeToggle`, `PaletteSelect`, `TopPicksSwitcher` and the `error.tsx` boundary. There's no client-side data store.
+- **Server-rendered, with minimal client code.** Pages are async Server Components that query SQLite synchronously, and every mutation is a Server Action followed by `refresh()`. Only eight components run in the browser: `Nav`, `SearchBox`, `SubmitButton`, `RemoveButton`, `ThemeToggle`, `PaletteSelect`, `TopPicksSwitcher` and the `error.tsx` boundary. (`StarRating` is not one of them: its stars are plain submit buttons and its hover effect is CSS.) There's no client-side data store.
 - **Plain SQL, no ORM.** Queries live next to the domain logic in `src/lib/*.ts`, with bound parameters throughout.
 - **Single user now, multi-user-shaped data.** Every user-owned row carries `user_id`, even though the app always uses `DEFAULT_USER_ID = 1`. The optional password guards the whole app, not a user (see [Authentication](#authentication)).
 
@@ -21,7 +21,7 @@ Dependencies point downwards. `src/lib` has no knowledge of Next.js apart from w
 | Request gate | `proxy.ts`, `app/session.ts` | Turn away signed-out requests when `NIGHTJAR_PASSWORD` is set; read the session cookie for actions and the footer |
 | Routes | `app/page.tsx`, `app/tv/page.tsx`, `app/tv/[showId]/page.tsx`, `app/movies/page.tsx`, `app/movies/[movieId]/page.tsx`, `app/data/page.tsx`, `app/login/page.tsx`; the one route handler, `app/data/export/route.ts` | Read the URL, call `lib` queries inside `<Suspense>`, render |
 | Mutations | `app/tv/actions.ts`, `app/movies/actions.ts`, `app/data/actions.ts`, `app/login/actions.ts` | Check the session (`assertSignedIn`), validate arguments (`lib/validate.ts`), call `lib`, then `refresh()` or `redirect()` |
-| Domain and SQL | `lib/movies.ts`, `lib/shows.ts`, `lib/export.ts` | Watchlist membership, watch events, progress queries; the CSV export |
+| Domain and SQL | `lib/movies.ts`, `lib/shows.ts`, `lib/user-ratings.ts`, `lib/export.ts` | Watchlist membership, watch events, progress queries, the user's star ratings; the CSV export |
 | TMDB-backed workflows | `lib/search.ts`, `lib/tv-import.ts`, `lib/sync.ts`, `lib/movie-details.ts`, `lib/import.ts` | Search with caching; import a show; refresh shows; fetch a movie's details once; merge a CSV export |
 | Infrastructure | `lib/tmdb.ts`, `lib/db.ts`, `lib/schema.ts`, `lib/dates.ts`, `lib/auth.ts`, `lib/csv.ts`, `lib/scheduler.ts`, `instrumentation.ts` | HTTP client, connection and migrations, date rules, password and session tokens, CSV format, timers |
 
@@ -44,13 +44,15 @@ The TMDB-backed modules take an optional `client: TmdbClient`, and the date-sens
 
 ## Data model
 
-The tables split into a shared **catalog** (`shows`, `episodes`, `movies`), which is a cache of TMDB data, and **per-user state** (`watchlist_shows`, `watchlist_movies`, `watch_events`). `app_state` holds process-wide bookkeeping. Foreign keys are enforced (`PRAGMA foreign_keys = ON`), and the database runs in WAL mode.
+The tables split into a shared **catalog** (`shows`, `episodes`, `movies`), which is a cache of TMDB data, and **per-user state** (`watchlist_shows`, `watchlist_movies`, `watch_events`, `user_ratings`). `app_state` holds process-wide bookkeeping. Foreign keys are enforced (`PRAGMA foreign_keys = ON`), and the database runs in WAL mode.
 
 ```
 users ─┬─< watchlist_shows >── shows ──< episodes
        ├─< watchlist_movies >─ movies       │
-       └─< watch_events ────────────────────┘ (episode_id)
-                     └──────── movies          (movie_id)
+       ├─< watch_events ────────────────────┘ (episode_id)
+       │             └──────── movies          (movie_id)
+       └─< user_ratings ────── movies          (movie_id)
+                     └──────── shows           (show_id)
 app_state (key/value)
 ```
 
@@ -92,6 +94,15 @@ Membership: `(user_id, show_id|movie_id)` primary key, plus `added_at` (UTC). `a
   - Movies: "Watched" is ordered by the highest event `id`, which is precise even within a second.
   - TV: "activity" uses `max(watched_at)`.
 
+### user_ratings
+
+The user's own rating, added by migration 2: `id`, `user_id`, exactly one of `movie_id` / `show_id` (enforced by `CHECK ((movie_id IS NULL) <> (show_id IS NULL))`), `stars` (an integer, `CHECK` 1–5) and `rated_at` (UTC, rewritten on every change). `UNIQUE (user_id, movie_id)` and `UNIQUE (user_id, show_id)` keep one rating per item; SQLite treats NULLs as distinct, so each constraint only applies to rows of its own kind, and `setUserRating` upserts with a plain `ON CONFLICT`.
+
+- It's separate from TMDB's `rating` column (0–10, used for the Top 5 and the `★ 8.4` labels). Code names keep them apart: `userRating`, `stars`, `assertStars`, `lib/user-ratings.ts` versus `rating`, `assertRating`, `lib/ratings.ts`. User ratings don't affect any ordering.
+- Like watch history, it lives outside the watchlist tables, so removing a title keeps its rating. Marking a movie unwatched keeps it too; the stars are only shown, and `rateMovie` only accepts a change, while the movie is watched, so the old rating reappears when the movie is marked watched again.
+- `lib/user-ratings.ts` takes a `kind: "movie" | "show"` that picks the column from a fixed map, like `scopeFilter`. Shows are supported there and in the table, but there's no `rateShow` action or show UI yet; adding them means one action and one `<StarRating>` on the show page.
+- Not in the CSV export yet.
+
 ### app_state
 
 A key/value table used by the sync:
@@ -120,6 +131,8 @@ They're only compared with each other in the TV activity ordering. That comparis
                                 └───────────removeMovie─────────────┴──▶ (not on list, events kept)
 (not on list, has events) ──addMovie──▶ Watched
 ```
+
+While *Watched*, `rateMovie` sets, changes or clears the user's rating. The rating survives every transition above.
 
 ### Episode
 
@@ -220,7 +233,7 @@ Only one season's episodes are rendered: `?season=N` if that season has released
 
 Movies are added from search results, so the page's details (overview, tagline, genres, runtime, language, directors, writers, cast) aren't known until the next sync fetches them or the page is first opened, whichever comes first.
 
-1. `getMovieDetail` returns the stored movie with its watched flag, or `null` if it isn't on the user's watchlist, which leads to `notFound()`. The header (poster, title, TMDB link, **Watched**, remove) renders from this alone.
+1. `getMovieDetail` returns the stored movie with its watched flag and the user's rating, or `null` if it isn't on the user's watchlist, which leads to `notFound()`. The header (poster, title, TMDB rating and link, **Watched**, the stars once watched) and the **Remove from watchlist** button at the bottom of the page render from this alone.
 2. The details sit in a nested `<Suspense>`. `ensureMovieDetails` returns the stored details if `details_fetched_at` is set. Otherwise it makes one call, `GET /movie/{id}?append_to_response=credits`, keeps the top 10 cast members by billing order, and saves the result, plus the rating and backdrop from the same response, with `saveMovieDetails`. This is the only database write that happens during rendering.
 3. If the call fails (missing or rejected token, offline), the details area shows *"Couldn't load details from TMDB: …"* and nothing is stored, so the next visit tries again. The header still works.
 
@@ -236,7 +249,7 @@ The format is one CSV (`lib/csv.ts`, RFC 4180 with CRLF line endings; the parser
 | `show` | watchlisted show | `tmdb_id`, `title`, `year`, `poster_path`, `added_at` (title, year and poster are for people reading the file; import ignores them) |
 | `episode` | watched episode of a watchlisted show | `tmdb_id` (the show's), `watched_at`, `season`, `episode`, `episode_tmdb_id` |
 
-- **Export** (`GET /data/export`, `exportCsv`) runs three queries: movies, then shows (both by `added_at`), then episodes by show and position. Unwatched episodes aren't written, because watched state is derived from events and the episode list comes back from TMDB. Watch history of removed titles isn't exported. The handler calls `connection()` first, which keeps it from being prerendered at build time with an empty database.
+- **Export** (`GET /data/export`, `exportCsv`) runs three queries: movies, then shows (both by `added_at`), then episodes by show and position. Unwatched episodes aren't written, because watched state is derived from events and the episode list comes back from TMDB. Watch history of removed titles isn't exported, and neither are user ratings (a possible follow-up: a `stars` column, with the import accepting the old header too). The handler calls `connection()` first, which keeps it from being prerendered at build time with an empty database.
 - **Import** (`importData` → `importCsv`) validates the whole file before writing anything: the header must match exactly, every row goes through `lib/validate.ts` (plus `assertTimestamp`), every `episode` row needs a `show` row, and a file over 100,000 rows is refused. Errors name the row (`Row 7: Invalid timestamp`).
 - **Merge, never replace.** Movies are inserted with `ON CONFLICT DO NOTHING`, so a movie already stored keeps its title, rating and fetched details (unlike `addMovieToWatchlist`, which refreshes them from the search result). Watchlist rows use `INSERT OR IGNORE` with the file's `added_at`, and watch events use the usual `WHERE NOT EXISTS` guard with the file's `watched_at`. Importing a file twice is therefore a no-op, and nothing is ever deleted.
 - **Movies cost 0 TMDB calls**, as when adding one from search. `details_fetched_at` stays `NULL`, so `moviesToFetch` picks them up at the next sync. Movie watch events are inserted in `watched_at` order, because the Watched list is ordered by event id.
@@ -253,7 +266,7 @@ Pages (all dynamic, with Partial Prerendering: a static shell plus Suspense-stre
 | `/` | `ToWatch` (`getShowWatchlist`, `getMovieWatchlist`, keeping only `toWatch`), rendered as `FeaturedHero` (a random To watch item, read with `getShowDetail` or `getMovieDetail`; stored data only, never a TMDB call), `TopPicks` (shows and movies mixed, through `topRated`) and the shared `ShowGrid` and `MovieGrid` |
 | `/tv` | `SyncStatus` (`getLastSyncAt`) · `TvPanel` → `SearchResults` (`searchTv`, `watchlistShowTmdbIds`) · `Watchlist` (`getShowWatchlist`, with `TopPicks`) |
 | `/tv/[showId]` | `Show` (`getShowDetail`), with `?season=` choosing the open season → `Cast` (`ensureShowCast`, in its own `<Suspense>`) |
-| `/movies/[movieId]` | `Movie` (`getMovieDetail`) → `Details` (`ensureMovieDetails`, in its own `<Suspense>`) |
+| `/movies/[movieId]` | `Movie` (`getMovieDetail`, which includes `userRating`) → `Details` (`ensureMovieDetails`, in its own `<Suspense>`) |
 | `/movies` | `MoviesPanel` → `SearchResults` (`searchMovies`, `watchlistMovieTmdbIds`) · `Watchlist` (`getMovieWatchlist`, with `TopPicks`) |
 | `/data` | Export link (a plain `<a download>`, never prefetched) and the import form; `ImportResult` reads the counts or `?error=` left by `importData`. No database reads |
 | `/data/export` | Route handler, `GET` only: `exportCsv` as `text/csv` with `Content-Disposition: attachment; filename="nightjar-<local date>.csv"` and `Cache-Control: no-store` |
@@ -266,6 +279,7 @@ Server Actions. These are the only way to change data; each is a POST to the pag
 | `addMovie` | `{tmdbId: assertId, title: assertTitle, releaseYear: assertYear, posterPath: assertImagePath, backdropPath: assertImagePath, rating: assertRating}` | upsert movie + add to watchlist | `refresh()` |
 | `removeMovie` | `movieId: assertId, leavePage: assertBoolean` | delete watchlist row | `redirect("/movies")` from the movie page (`leavePage`), otherwise `refresh()` so a search in `?q=` is kept |
 | `markMovieWatched` | `movieId: assertId, watched: assertBoolean` | insert or delete watch events | `refresh()` |
+| `rateMovie` | `movieId: assertId, stars: assertStars` (1–5, or `null` to clear) | throws `"Only watched movies can be rated"` unless the movie is on the watchlist and watched; upserts or deletes the `user_ratings` row | `refresh()` |
 | `addShow` | `tmdbId: assertId` | `importShow` + add to watchlist | `refresh()` |
 | `removeShow` | `showId: assertId` | delete watchlist row | `redirect("/tv")` |
 | `markEpisode` | `episodeId: assertId, watched: assertBoolean` | single episode | `refresh()` |
@@ -317,10 +331,11 @@ Call budget per operation:
 - **Cache Components and Partial Prefetching** are on (`next.config.ts`). Every page puts its data-dependent parts in `<Suspense>`. The `Nav` tab bar calls `usePathname()`, which on the dynamic `/tv/[showId]` route is runtime data. It's therefore wrapped in `<Suspense fallback={<NavLinks />}>`, which shows the same links without the active highlight.
 - **Hidden routes stay mounted.** With Cache Components, Next keeps recently visited routes mounted but hidden (React `<Activity>`), so client state survives navigation. This broke `SearchBox` once: after visiting a show and coming back, the input still held the old query. The fix is that `SearchBox` follows the server-provided `?q=` whenever it changes *and the input isn't focused*. The focus check stops it from overwriting text you're still typing while an earlier search result arrives.
 - **After a mutation**, Server Actions call `refresh()` (from `next/cache`) to re-render the current route with fresh database reads. Nothing is cached, so no tags need invalidating.
-- **Pending state:** `SubmitButton` and `RemoveButton` use `useFormStatus` to disable themselves while their action runs. `WatchedCheckbox` (episodes and movie cards) is a plain submit button rendered on the server, with no pending state. The movie page header uses a `SubmitButton` with `aria-pressed` instead.
-- **Remove confirmation:** `RemoveButton` is a `type="button"` trash icon that opens a native `<dialog>` (`showModal()`) placed inside the action's form; only the dialog's **Remove** button submits. A click before hydration therefore does nothing rather than removing without confirmation. The dialog is styled with `dark:` classes so it follows the app theme, which `window.confirm` wouldn't.
-- **TMDB links:** the movie page header, the show page header and each episode row link to themoviedb.org (`tmdbMovieUrl`, `tmdbShowUrl`, `tmdbEpisodeUrl` in `lib/tmdb.ts`), opening in a new tab. Episode links are built from the stored season and number, so they can point at the wrong episode if TMDB renumbers a show before the next sync.
+- **Pending state:** `SubmitButton` and `RemoveButton` use `useFormStatus` to disable themselves while their action runs. `WatchedCheckbox` (episodes and movie cards) is a plain submit button rendered on the server, with no pending state, and so are the five buttons of `StarRating`. The movie page header uses a `SubmitButton` with `aria-pressed` instead.
+- **Remove confirmation:** `RemoveButton` is a `type="button"` trash icon (on movie cards) or, with `labelled`, a low-key "Remove from watchlist" text button at the bottom of the movie and show pages, that opens a native `<dialog>` (`showModal()`) placed inside the action's form; only the dialog's **Remove** button submits. A click before hydration therefore does nothing rather than removing without confirmation. The dialog is styled with `dark:` classes so it follows the app theme, which `window.confirm` wouldn't.
+- **TMDB links:** the movie page header, the show page header and each episode row link to themoviedb.org (in the headers it's a chip-sized `TMDB ↗` link next to the rating chip, `chipLinkClass`; the home banner keeps the larger `heroLinkClass` button) (`tmdbMovieUrl`, `tmdbShowUrl`, `tmdbEpisodeUrl` in `lib/tmdb.ts`), opening in a new tab. Episode links are built from the stored season and number, so they can point at the wrong episode if TMDB renumbers a show before the next sync.
 - **Theme:** Tailwind's `dark:` variant follows a `.dark` class on `<html>` (`@custom-variant` in `globals.css`), not the media query. An inline `<head>` script (`themeScript` in `components/theme.ts`) adds the class before the first paint if `localStorage.theme` is `"dark"`, or if it's unset and the OS prefers dark; `<html>` has `suppressHydrationWarning` for that reason. `ThemeToggle` flips the class and saves the choice, and re-applies it in `useLayoutEffect` because React resets `<html>` attributes on Strict Mode's dev remount. Its icon and label switch through `dark:` classes, so it has no React state. The choice lives in `localStorage` rather than a cookie because reading a cookie in the root layout would stop pages being prerendered.
+- **Star rating** (`components/star-rating.tsx`, movie page header): five forms, each bound to the action with that star's value (the star is an SVG in an `h-9` button, the height of the large `SubmitButton`, so it centres beside it; a `★` text glyph sat off-centre), or `null` for the current star so clicking it again clears the rating. Filled stars use `text-accent`, so they follow every palette. Hovering lights the stars up to the pointer without JavaScript: the DOM runs 5 → 1 inside `flex-row-reverse`, the group's hover dims every star, and `hover:`/`peer-hover:` (with `!important`, so they win over the dimming) light the hovered star and the lower stars, which are its later siblings. Each button has an `aria-label` ("Rate 4 out of 5", or "Clear your rating" on the current one) and `aria-pressed`.
 - **Colour palettes:** independent of light/dark. The same inline script sets `data-palette` on `<html>` from `localStorage.palette` if it names a known palette (`PALETTES` in `components/theme.ts`); "default" is stored as no key and no attribute. `PaletteSelect` is a native, uncontrolled `<select>` in the header: the server renders "Default", and `useLayoutEffect` puts the stored choice into it through a ref, so it has no React state and no hydration mismatch. `applyStoredTheme` (shared in `theme.ts`) re-applies both the class and the attribute after Strict Mode's remount. Below `sm` the select's text is transparent and a palette icon sits over it, and the "Nightjar" name next to the logo is visually hidden (`sr-only sm:not-sr-only`, so the home link keeps its name), so the header fits down to 360 px.
 - **Colours** are CSS variables in `globals.css` (`--surface`, `--line`, `--muted`, `--accent`…) holding the neutral zinc palette, redefined under `.dark`, under `[data-palette="…"]` and under `[data-palette="…"].dark` for each other palette, and exposed to Tailwind through `@theme inline` (`bg-surface`, `border-line`, `text-muted`, `bg-accent`). A palette changes only these variables, never markup. `accent` is dark in light mode and light in dark mode in every palette, with `text-background` on top, so it has to contrast with `--background` both ways; every palette's foreground, muted and accent pairs meet WCAG AA (4.5:1). The red error text and remove button stay red in every palette. Markup uses these tokens instead of `zinc-*`/`dark:` pairs. There are no gradients.
 - **Hero banners** (home, movie and show pages, `components/hero.tsx`) show the backdrop under a translucent surface layer so text stays readable in both themes. Without a backdrop they fall back to the poster, enlarged and blurred. The home banner picks its item with `Math.random()`, which Cache Components allows because it runs after `await connection()` inside `<Suspense>`; it therefore changes on every render, including the `refresh()` after a mark action on home.
@@ -408,19 +423,20 @@ Nightjar is sized for one person and one machine, and the constraints are delibe
 
 ## Testing
 
-`npm test` runs 100 Vitest tests in 15 files, all on an in-memory database (`openDb(":memory:")`), with a fake `TmdbClient` or `fetch` injected wherever TMDB is involved, so no network is needed.
+`npm test` runs 105 Vitest tests in 16 files, all on an in-memory database (`openDb(":memory:")`), with a fake `TmdbClient` or `fetch` injected wherever TMDB is involved, so no network is needed.
 
 | File | Covers |
 | --- | --- |
 | `auth.test.ts` (5) | auth off when `NIGHTJAR_PASSWORD` is unset or empty, exact password match, token expiry, tokens rejected after a password change or when tampered with or malformed, `safeNextPath` |
-| `db.test.ts` (5) | schema and user seeding, re-running migrations is a no-op, creating and reopening the file, WAL, foreign keys, the `watch_events` CHECK |
+| `db.test.ts` (6) | schema and user seeding, re-running migrations is a no-op, creating and reopening the file, WAL, foreign keys, the `watch_events` and `user_ratings` CHECKs |
 | `csv.test.ts` (4) | quoting only when needed, round trip of commas, quotes and line breaks, LF endings, byte-order mark, blank lines, unterminated quotes |
 | `export.test.ts` (3) | header-only file, movie/show/episode rows with their timestamps, removed titles and other users left out |
 | `import.test.ts` (7) | round trip into an empty instance (same export, list order and progress; 1 call per show), second import is a no-op with no calls, merge keeps existing dates and details, shows already on the watchlist aren't re-fetched, season/number fallback and unmatched episodes, a failing show doesn't stop the rest, malformed files rejected with the row number before any write |
 | `dates.test.ts` (3) | local date format, year extraction, the release rule including empty and `NULL` dates |
 | `tmdb.test.ts` (12) | auth header, language and params, 429 retry (`Retry-After`, limit), 401 message, missing token, season appending (20-item split, over-20 guard), movie details with credits in one call, show cast from `aggregate_credits`, image URLs, TMDB page links |
 | `search.test.ts` (9) | release filter, ratings (0 votes = none), 2-character minimum, cache ignoring case and spacing, TTL, cached results re-filtered by date, 10-result cap after filtering, TV mapping, separate movie and TV caches |
-| `movies.test.ts` (10) | add order, re-add refreshing details, rating and backdrop, watched transitions, order by watch time, history kept on removal, membership ids, detail before and after details are saved, details kept on re-add, `moviesToFetch`, `null` when not watchlisted |
+| `movies.test.ts` (11) | add order, re-add refreshing details, rating and backdrop, watched transitions, order by watch time, history kept on removal, membership ids, detail before and after details are saved, details kept on re-add, the user's rating in the detail, `moviesToFetch`, `null` when not watchlisted |
+| `user-ratings.test.ts` (3) | save, replace and clear; kept after unwatching and removal; separate per user and between a movie and a show with the same id |
 | `movie-details.test.ts` (3) | first visit fetches and saves everything (tagline, language, crew, cast photos, rating, backdrop) and later visits make no call; top-10 cast by billing, empty values as missing; a failed fetch stores nothing |
 | `show-details.test.ts` (3) | first visit fetches and saves the cast (most episodes, most-played character) and later visits make no call; 10-actor cap; a failed fetch stores nothing |
 | `shows.test.ts` (14) | specials skipped, renumbering kept on the same row, empty air dates, progress and next episode, Watched ↔ To watch including a new episode airing, zero-release shows, activity order, watchlist scoping, single and bulk marking (up-to across seasons, season, show), re-add restoring progress, detail grouping with stored info and cast, `null` when not watchlisted |
@@ -441,6 +457,7 @@ Nightjar is sized for one person and one machine, and the constraints are delibe
 | Colour palettes (dev) | switching, kept across a reload with no flash, select shows the stored palette; Fiery dark (dashboard), Crimson light (show page), Princeton dark (movie page); no horizontal scrolling at 390 px on every page | every palette on every page |
 | Decade Top 5 (prod build, seeded DB) | correct lists, labels and rows; random pick across reloads on `/` and `/movies` | switching with the dropdown, phone width |
 | Export and import (prod build, copy of a real DB and an empty DB, `curl`, real TMDB) | export headers and file; import through the form's no-JavaScript POST (77 movies, 11 shows, 844 episodes in 3.5 s); re-export byte-identical; second import "Nothing new to import"; a non-Nightjar file shows its error; result messages; footer link | the page in a browser, with a password set |
+| User ratings (dev, copy of a real DB, `curl`) | migration 2 applied on startup; stars only on a watched movie's page; TMDB chip next to the rating on movie and show pages; saving 4 stars and clearing them through the no-JavaScript form POST; generated hover CSS | the page in a browser (hover, both themes, 390 px); a forged `rateMovie` call for an unwatched movie |
 | Password (prod build, empty DB, `curl`) | signed-out pages, RSC requests and query strings → `/login?next=…`; signed-out action POST → 401; login page assets load; wrong password → `?error=1` after ~1 s; right one sets the cookie (`Secure` only with `X-Forwarded-Proto: https`) and follows `next`; **Log out** shown and clears the cookie; forged cookie rejected; without a password everything is open, no **Log out** | signing in through a real browser |
 
 ## Maintenance notes
@@ -457,6 +474,6 @@ Nightjar is sized for one person and one machine, and the constraints are delibe
 
 ## Non-goals
 
-Deliberate non-goals, which shouldn't be added without revisiting the project's purpose: calendar views, "new since you last looked", unreleased or upcoming titles, where-to-stream data, ratings, reviews, recommendations and social features.
+Deliberate non-goals, which shouldn't be added without revisiting the project's purpose: calendar views, "new since you last looked", unreleased or upcoming titles, where-to-stream data, reviews, recommendations and social features.
 
 Planned work, backlog ideas and known issues are tracked in [ROADMAP.md](ROADMAP.md).

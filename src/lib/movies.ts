@@ -36,8 +36,8 @@ export function formatRuntime(minutes: number): string {
   return hours ? `${hours}h${rest ? ` ${rest}m` : ""}` : `${rest}m`;
 }
 
-/** `details` is null until they've been fetched. */
-export type MovieDetail = WatchlistMovie & { details: MovieDetails | null };
+/** `details` is null until they've been fetched. `userRating` is the user's own 1–5 stars, null if unrated. */
+export type MovieDetail = WatchlistMovie & { details: MovieDetails | null; userRating: number | null };
 
 /** Saves the movie (refreshing its details if already known) and adds it to the watchlist. */
 export function addMovieToWatchlist(db: Db, userId: number, movie: MovieInput): number {
@@ -102,7 +102,8 @@ export function getMovieDetail(db: Db, userId: number, movieId: number): MovieDe
               m.backdrop_path AS backdropPath, m.rating, m.overview, m.tagline, m.runtime,
               m.original_language AS originalLanguage, m.genres, m.directors, m.writers,
               m.cast_members AS castMembers, m.details_fetched_at AS detailsFetchedAt,
-              EXISTS (SELECT 1 FROM watch_events e WHERE e.user_id = w.user_id AND e.movie_id = m.id) AS watched
+              EXISTS (SELECT 1 FROM watch_events e WHERE e.user_id = w.user_id AND e.movie_id = m.id) AS watched,
+              (SELECT r.stars FROM user_ratings r WHERE r.user_id = w.user_id AND r.movie_id = m.id) AS userRating
        FROM watchlist_movies w
        JOIN movies m ON m.id = w.movie_id
        WHERE w.user_id = ? AND m.id = ?`,
@@ -120,6 +121,7 @@ export function getMovieDetail(db: Db, userId: number, movieId: number): MovieDe
         castMembers: string | null;
         detailsFetchedAt: string | null;
         watched: number;
+        userRating: number | null;
       })
     | undefined;
   if (!row) return null;

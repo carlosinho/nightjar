@@ -98,4 +98,20 @@ export const migrations: string[] = [
 
   INSERT INTO users (id, name) VALUES (1, 'me');
   `,
+  // 2: the user's own 1–5 star ratings. Kept apart from the watchlist, like watch
+  // history, so removing a title keeps its rating. Only movies are rated in the UI so far.
+  `
+  CREATE TABLE user_ratings (
+    id       INTEGER PRIMARY KEY,
+    user_id  INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    movie_id INTEGER REFERENCES movies(id) ON DELETE CASCADE,
+    show_id  INTEGER REFERENCES shows(id) ON DELETE CASCADE,
+    stars    INTEGER NOT NULL CHECK (stars BETWEEN 1 AND 5),
+    rated_at TEXT NOT NULL DEFAULT (datetime('now')),
+    CHECK ((movie_id IS NULL) <> (show_id IS NULL)),
+    -- NULLs are distinct in SQLite, so each holds only for rows of its own kind.
+    UNIQUE (user_id, movie_id),
+    UNIQUE (user_id, show_id)
+  );
+  `,
 ];

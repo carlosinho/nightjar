@@ -10,11 +10,11 @@ import { useFormStatus } from "react-dom";
  */
 export function RemoveButton({
   name,
-  large = false,
+  labelled = false,
 }: {
   name: string;
-  /** Bordered, sized to sit next to large buttons. */
-  large?: boolean;
+  /** Icon plus "Remove from watchlist", low-key, for the bottom of a movie or show page. */
+  labelled?: boolean;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const titleId = useId();
@@ -26,11 +26,13 @@ export function RemoveButton({
       <button
         type="button"
         disabled={pending}
-        aria-label={`Remove ${name}`}
-        title="Remove from watchlist"
+        aria-label={labelled ? undefined : `Remove ${name}`}
+        title={labelled ? undefined : "Remove from watchlist"}
         onClick={() => dialog.current?.showModal()}
-        className={`text-muted hover:bg-surface-muted hover:text-foreground disabled:opacity-50 ${
-          large ? "rounded-lg border border-line bg-surface p-2.5" : "rounded-md p-1"
+        className={`text-muted disabled:opacity-50 ${
+          labelled
+            ? "flex items-center gap-2 text-xs hover:text-red-600 dark:hover:text-red-400"
+            : "rounded-md p-1 hover:bg-surface-muted hover:text-foreground"
         }`}
       >
         <svg
@@ -42,6 +44,7 @@ export function RemoveButton({
         >
           <path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v6M14 11v6" />
         </svg>
+        {labelled && "Remove from watchlist"}
       </button>
       {/* Inside the form, so its Remove button submits it. Cancel comes first so it gets the initial focus. */}
       <dialog

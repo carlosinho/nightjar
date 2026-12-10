@@ -35,6 +35,15 @@ export function assertRating(value: unknown): number | null {
   return value;
 }
 
+/** The user's own rating: 1–5 stars, or null to clear it. */
+export function assertStars(value: unknown): number | null {
+  if (value === null) return null;
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > 5) {
+    throw new Error("Invalid stars");
+  }
+  return value;
+}
+
 /** SQLite datetime('now') format, UTC: "2026-10-21 18:04:05". */
 export function assertTimestamp(value: unknown): string {
   if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(value)) {
